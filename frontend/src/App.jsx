@@ -1,47 +1,27 @@
-import { useEffect, useState } from "react";
-import { fetchHealthStatus } from "./api/health.js";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { ApiStatusProvider } from "./context/ApiStatusContext.jsx";
+import AppLayout from "./layouts/AppLayout.jsx";
+import RecognitionPage from "./features/recognition/RecognitionPage.jsx";
+import CommunicatePage from "./features/text-to-isl/CommunicatePage.jsx";
+import LearningPage from "./features/learning/LearningPage.jsx";
+import DictionaryPage from "./features/dictionary/DictionaryPage.jsx";
 
 function App() {
-  const [backendState, setBackendState] = useState({
-    status: "checking",
-    detail: null,
-  });
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    fetchHealthStatus(controller.signal)
-      .then((data) => {
-        setBackendState({
-          status: data.status === "ok" ? "connected" : "error",
-          detail: data,
-        });
-      })
-      .catch((error) => {
-        if (error.name === "AbortError") {
-          return;
-        }
-        setBackendState({
-          status: "unreachable",
-          detail: error.message,
-        });
-      });
-
-    return () => controller.abort();
-  }, []);
-
   return (
-    <main className="shell">
-      <h1>Indian Sign Language (ISL) Application</h1>
-      <p>
-        Project foundation is initialized. Application features have not been
-        implemented yet.
-      </p>
-      <p className="status">
-        Backend API (<code>/api/health</code>):{" "}
-        <strong>{backendState.status}</strong>
-      </p>
-    </main>
+    <ApiStatusProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route index element={<Navigate to="/recognition" replace />} />
+            <Route path="/recognition" element={<RecognitionPage />} />
+            <Route path="/communicate" element={<CommunicatePage />} />
+            <Route path="/learning" element={<LearningPage />} />
+            <Route path="/dictionary" element={<DictionaryPage />} />
+            <Route path="*" element={<Navigate to="/recognition" replace />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </ApiStatusProvider>
   );
 }
 

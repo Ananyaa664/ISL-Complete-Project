@@ -1,6 +1,9 @@
 """Application configuration loaded from environment variables."""
 
 import os
+from pathlib import Path
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
@@ -15,6 +18,14 @@ def _parse_origins(value: str | None) -> list[str]:
     return [origin.strip() for origin in value.split(",") if origin.strip()]
 
 
+def _resolve_path(value: str | None, default_relative: str) -> str:
+    raw = (value or default_relative).strip()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = BACKEND_ROOT / path
+    return str(path.resolve())
+
+
 class BaseConfig:
     """Shared base configuration."""
 
@@ -27,6 +38,37 @@ class BaseConfig:
         self.DEBUG = _parse_bool(os.getenv("FLASK_DEBUG"), default=False)
         self.SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-change-me")
         self.CORS_ORIGINS = _parse_origins(os.getenv("CORS_ORIGINS"))
+
+        # ISL recognition settings
+        self.RECOGNITION_MODEL_PATH = _resolve_path(
+            os.getenv("RECOGNITION_MODEL_PATH"),
+            "data/models/isl_alphabet_model.joblib",
+        )
+        self.HAND_LANDMARKER_MODEL_PATH = _resolve_path(
+            os.getenv("HAND_LANDMARKER_MODEL_PATH"),
+            "data/models/hand_landmarker.task",
+        )
+        self.RECOGNITION_CONFIDENCE_THRESHOLD = float(
+            os.getenv("RECOGNITION_CONFIDENCE_THRESHOLD") or "0.70"
+        )
+        self.RECOGNITION_MAX_HANDS = int(
+            os.getenv("RECOGNITION_MAX_HANDS") or "2"
+        )
+        self.RECOGNITION_MAX_IMAGE_BYTES = int(
+            os.getenv("RECOGNITION_MAX_IMAGE_BYTES") or str(5 * 1024 * 1024)
+        )
+        self.RECOGNITION_MAX_DIMENSION = int(
+            os.getenv("RECOGNITION_MAX_DIMENSION") or "1280"
+        )
+        self.RECOGNITION_MIN_DETECTION_CONFIDENCE = float(
+            os.getenv("RECOGNITION_MIN_DETECTION_CONFIDENCE") or "0.50"
+        )
+        self.RECOGNITION_MIN_PRESENCE_CONFIDENCE = float(
+            os.getenv("RECOGNITION_MIN_PRESENCE_CONFIDENCE") or "0.50"
+        )
+        self.RECOGNITION_TOP_K = int(os.getenv("RECOGNITION_TOP_K") or "3")
+        # Allow slightly above raw image byte limit for multipart / base64 overhead
+        self.MAX_CONTENT_LENGTH = int(self.RECOGNITION_MAX_IMAGE_BYTES * 1.5) + 65536
 
 
 class DevelopmentConfig(BaseConfig):

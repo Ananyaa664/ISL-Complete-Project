@@ -13,11 +13,22 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ASSETS_ROOT = PROJECT_ROOT / "assets"
 ALPHABET_IMAGES_DIR = ASSETS_ROOT / "images" / "isl_alphabets"
-SIGN_VIDEOS_DIR = ASSETS_ROOT / "videos"
+NUMBER_IMAGES_DIR = ASSETS_ROOT / "images" / "isl_numbers"
+SIGN_VIDEOS_DIR = ASSETS_ROOT / "videos" / "isl_words"
 
 ISLRTC_SOURCE = (
     "Indian Sign Language Research and Training Centre (ISLRTC) — "
     "English Alphabets in Indian Sign Language (documentation/ISL Alphabets.pdf)"
+)
+
+ISLRTC_NUMBERS_SOURCE = (
+    "Indian Sign Language Research and Training Centre (ISLRTC) — "
+    "Numbers in Indian Sign Language (documentation/ISL 0-9.pdf)"
+)
+
+BRIDGECONN_SOURCE = (
+    "Bridge Connectivity Solutions Pvt. Ltd. — Indian Sign Language Dictionary "
+    "(bridgeconn/sign-dictionary-isl, CC BY-SA 4.0)"
 )
 
 
@@ -28,9 +39,9 @@ class SignDefinition:
     id: str
     name: str
     title: str
-    category: str  # "alphabet" | "word"
+    category: str  # "alphabet" | "number" | "word"
     letter: str
-    handedness: str  # "one-handed" | "two-handed"
+    handedness: str  # "one-handed" | "two-handed" | "unspecified"
     meaning: str
     description: str
     image_filename: str | None = None
@@ -405,16 +416,349 @@ ALPHABET_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
     ),
 )
 
+# Descriptions written directly from visual inspection of documentation/ISL 0-9.pdf
+NUMBER_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
+    SignDefinition(
+        id="number-0",
+        name="0",
+        title="Number 0",
+        category="number",
+        letter="0",
+        handedness="one-handed",
+        meaning="Numeral '0' (zero) in Indian Sign Language (ISL).",
+        description="Curve all fingers and thumb together into a closed 'O' ring.",
+        image_filename="0.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-1",
+        name="1",
+        title="Number 1",
+        category="number",
+        letter="1",
+        handedness="one-handed",
+        meaning="Numeral '1' (one) in Indian Sign Language (ISL).",
+        description="Extend the index finger straight upward with the other fingers curled into the palm.",
+        image_filename="1.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-2",
+        name="2",
+        title="Number 2",
+        category="number",
+        letter="2",
+        handedness="one-handed",
+        meaning="Numeral '2' (two) in Indian Sign Language (ISL).",
+        description="Extend the index and middle fingers upward in a 'V' shape with the remaining fingers curled.",
+        image_filename="2.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-3",
+        name="3",
+        title="Number 3",
+        category="number",
+        letter="3",
+        handedness="one-handed",
+        meaning="Numeral '3' (three) in Indian Sign Language (ISL).",
+        description="Extend the index, middle, and ring fingers upward while folding the thumb and little finger.",
+        image_filename="3.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-4",
+        name="4",
+        title="Number 4",
+        category="number",
+        letter="4",
+        handedness="one-handed",
+        meaning="Numeral '4' (four) in Indian Sign Language (ISL).",
+        description="Extend all four fingers upward and spread apart while folding the thumb across the palm.",
+        image_filename="4.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-5",
+        name="5",
+        title="Number 5",
+        category="number",
+        letter="5",
+        handedness="one-handed",
+        meaning="Numeral '5' (five) in Indian Sign Language (ISL).",
+        description="Open the hand flat with all five digits (four fingers and thumb) extended and spread apart.",
+        image_filename="5.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-6",
+        name="6",
+        title="Number 6",
+        category="number",
+        letter="6",
+        handedness="one-handed",
+        meaning="Numeral '6' (six) in Indian Sign Language (ISL).",
+        description="Extend the little finger straight upward while curling the other fingers into a fist.",
+        image_filename="6.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-7",
+        name="7",
+        title="Number 7",
+        category="number",
+        letter="7",
+        handedness="one-handed",
+        meaning="Numeral '7' (seven) in Indian Sign Language (ISL).",
+        description="Bend/hook the index finger downward with the remaining fingers curled toward the palm.",
+        image_filename="7.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-8",
+        name="8",
+        title="Number 8",
+        category="number",
+        letter="8",
+        handedness="one-handed",
+        meaning="Numeral '8' (eight) in Indian Sign Language (ISL).",
+        description="Extend the thumb, index finger, and middle finger upward while curling the ring and little fingers.",
+        image_filename="8.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+    SignDefinition(
+        id="number-9",
+        name="9",
+        title="Number 9",
+        category="number",
+        letter="9",
+        handedness="one-handed",
+        meaning="Numeral '9' (nine) in Indian Sign Language (ISL).",
+        description="Close the four fingers into a sideways fist with the thumb pointing downward.",
+        image_filename="9.png",
+        source=ISLRTC_NUMBERS_SOURCE,
+    ),
+)
+
+# Common words: 12 verified videos from bridgeconn/sign-dictionary-isl (CC BY-SA 4.0);
+# 3 entries (No, Please, School) are intentionally marked pending with no media.
+WORD_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
+    SignDefinition(
+        id="word-hello",
+        name="Hello",
+        title="Hello",
+        category="word",
+        letter="H",
+        handedness="two-handed",
+        meaning="Greeting used to say hello in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="hello.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-goodbye",
+        name="Goodbye",
+        title="Goodbye",
+        category="word",
+        letter="G",
+        handedness="two-handed",
+        meaning="Farewell greeting used to say goodbye in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="goodbye.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-thank-you",
+        name="Thank you",
+        title="Thank you",
+        category="word",
+        letter="T",
+        handedness="two-handed",
+        meaning="Expression of gratitude ('thank' / 'thank you') in Indian Sign Language (ISL).",
+        description="Reference video demonstration (gloss: 'thank') from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="thank_you.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-yes",
+        name="Yes",
+        title="Yes",
+        category="word",
+        letter="Y",
+        handedness="one-handed",
+        meaning="Affirmative response ('yes') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="yes.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-no",
+        name="No",
+        title="No",
+        category="word",
+        letter="N",
+        handedness="unspecified",
+        meaning="Negative response ('no') in Indian Sign Language (ISL).",
+        description="Verified reference media is not yet available in this project.",
+        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
+        verified=False,
+    ),
+    SignDefinition(
+        id="word-sorry",
+        name="Sorry",
+        title="Sorry",
+        category="word",
+        letter="S",
+        handedness="two-handed",
+        meaning="Expression of apology ('sorry') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="sorry.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-please",
+        name="Please",
+        title="Please",
+        category="word",
+        letter="P",
+        handedness="unspecified",
+        meaning="Polite request ('please') in Indian Sign Language (ISL).",
+        description="Verified reference media is not yet available in this project.",
+        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
+        verified=False,
+    ),
+    SignDefinition(
+        id="word-help",
+        name="Help",
+        title="Help",
+        category="word",
+        letter="H",
+        handedness="two-handed",
+        meaning="Request or offer of assistance ('help') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="help.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-doctor",
+        name="Doctor",
+        title="Doctor",
+        category="word",
+        letter="D",
+        handedness="two-handed",
+        meaning="Medical professional ('doctor') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="doctor.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-water",
+        name="Water",
+        title="Water",
+        category="word",
+        letter="W",
+        handedness="one-handed",
+        meaning="Drinking water ('water') in Indian Sign Language (ISL).",
+        description="Reference video demonstration (gloss: 'water (1)') from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="water.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-food",
+        name="Food",
+        title="Food",
+        category="word",
+        letter="F",
+        handedness="one-handed",
+        meaning="Food / meal ('food') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="food.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-mother",
+        name="Mother",
+        title="Mother",
+        category="word",
+        letter="M",
+        handedness="one-handed",
+        meaning="Female parent ('mother') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="mother.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-father",
+        name="Father",
+        title="Father",
+        category="word",
+        letter="F",
+        handedness="one-handed",
+        meaning="Male parent ('father') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="father.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-friend",
+        name="Friend",
+        title="Friend",
+        category="word",
+        letter="F",
+        handedness="two-handed",
+        meaning="Companion or friend ('friend') in Indian Sign Language (ISL).",
+        description="Reference video demonstration from the CC BY-SA 4.0 ISL dictionary corpus.",
+        video_filename="friend.mp4",
+        source=BRIDGECONN_SOURCE,
+        verified=True,
+    ),
+    SignDefinition(
+        id="word-school",
+        name="School",
+        title="School",
+        category="word",
+        letter="S",
+        handedness="unspecified",
+        meaning="Educational institution ('school') in Indian Sign Language (ISL).",
+        description="Verified reference media is not yet available in this project.",
+        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
+        verified=False,
+    ),
+)
+
+ALL_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
+    ALPHABET_SIGN_DEFINITIONS + NUMBER_SIGN_DEFINITIONS + WORD_SIGN_DEFINITIONS
+)
+
 
 def serialize_sign(
     sign: SignDefinition,
     *,
     images_dir: Path = ALPHABET_IMAGES_DIR,
+    numbers_dir: Path = NUMBER_IMAGES_DIR,
     videos_dir: Path = SIGN_VIDEOS_DIR,
 ) -> dict:
     """Serialize a sign entry, reporting media URLs ONLY when assets exist on disk."""
+    if sign.category == "number":
+        target_images_dir = numbers_dir
+        media_prefix = "numbers"
+    else:
+        target_images_dir = images_dir
+        media_prefix = "alphabets"
+
     image_available = bool(
-        sign.image_filename and (images_dir / sign.image_filename).is_file()
+        sign.image_filename and (target_images_dir / sign.image_filename).is_file()
     )
     video_available = bool(
         sign.video_filename and (videos_dir / sign.video_filename).is_file()
@@ -433,7 +777,7 @@ def serialize_sign(
         "verified": sign.verified,
         "image_available": image_available,
         "image_url": (
-            f"/api/dictionary/media/alphabets/{sign.image_filename}"
+            f"/api/dictionary/media/{media_prefix}/{sign.image_filename}"
             if image_available
             else None
         ),
@@ -449,12 +793,18 @@ def serialize_sign(
 def list_all_signs(
     *,
     images_dir: Path = ALPHABET_IMAGES_DIR,
+    numbers_dir: Path = NUMBER_IMAGES_DIR,
     videos_dir: Path = SIGN_VIDEOS_DIR,
 ) -> list[dict]:
     """Return all serialized signs in the shared catalog."""
     return [
-        serialize_sign(sign, images_dir=images_dir, videos_dir=videos_dir)
-        for sign in ALPHABET_SIGN_DEFINITIONS
+        serialize_sign(
+            sign,
+            images_dir=images_dir,
+            numbers_dir=numbers_dir,
+            videos_dir=videos_dir,
+        )
+        for sign in ALL_SIGN_DEFINITIONS
     ]
 
 
@@ -462,11 +812,17 @@ def get_sign_by_id(
     entry_id: str,
     *,
     images_dir: Path = ALPHABET_IMAGES_DIR,
+    numbers_dir: Path = NUMBER_IMAGES_DIR,
     videos_dir: Path = SIGN_VIDEOS_DIR,
 ) -> dict | None:
     """Look up a single sign entry by its ID or exact letter/name."""
     target = entry_id.strip().lower()
-    for sign in ALPHABET_SIGN_DEFINITIONS:
+    for sign in ALL_SIGN_DEFINITIONS:
         if sign.id.lower() == target or sign.name.lower() == target:
-            return serialize_sign(sign, images_dir=images_dir, videos_dir=videos_dir)
+            return serialize_sign(
+                sign,
+                images_dir=images_dir,
+                numbers_dir=numbers_dir,
+                videos_dir=videos_dir,
+            )
     return None

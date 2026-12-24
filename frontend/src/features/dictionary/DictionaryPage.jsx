@@ -22,6 +22,7 @@ import { ALPHABET_LETTERS } from "../../utils/languages.js";
 const DICTIONARY_CATEGORIES = [
   { id: "all", label: "All Signs" },
   { id: "alphabet", label: "Alphabets" },
+  { id: "number", label: "Numbers" },
   { id: "word", label: "Words" },
 ];
 
@@ -69,7 +70,8 @@ export default function DictionaryPage() {
           entries: list,
           counts: data?.counts || {
             all: list.length,
-            alphabet: list.length,
+            alphabet: 0,
+            number: 0,
             word: 0,
           },
           source: data?.source || "",
@@ -113,6 +115,16 @@ export default function DictionaryPage() {
     () => entriesState.entries.find((item) => item.id === selectedId) || null,
     [entriesState.entries, selectedId]
   );
+
+  // Auto-select the available media mode whenever the user picks a different sign
+  useEffect(() => {
+    if (!selectedEntry) return;
+    if (selectedEntry.video_available && !selectedEntry.image_available) {
+      setMediaMode("video");
+    } else if (selectedEntry.image_available && !selectedEntry.video_available) {
+      setMediaMode("image");
+    }
+  }, [selectedEntry?.id, selectedEntry?.image_available, selectedEntry?.video_available]);
 
   const activeMediaSrc = selectedEntry
     ? mediaMode === "image"
@@ -365,7 +377,12 @@ export default function DictionaryPage() {
                         </div>
 
                         <div className="shrink-0">
-                          {entry.image_available ? (
+                          {entry.video_available ? (
+                            <Badge variant={isActive ? "primary" : "violet"}>
+                              <Film className="h-3 w-3" aria-hidden="true" />
+                              Video
+                            </Badge>
+                          ) : entry.image_available ? (
                             <Badge variant={isActive ? "primary" : "success"}>
                               <ImageIcon className="h-3 w-3" aria-hidden="true" />
                               Image
@@ -373,7 +390,7 @@ export default function DictionaryPage() {
                           ) : (
                             <Badge variant="warning">
                               <ImageOff className="h-3 w-3" aria-hidden="true" />
-                              No image
+                              Pending
                             </Badge>
                           )}
                         </div>
@@ -407,7 +424,9 @@ export default function DictionaryPage() {
                 {selectedEntry?.verified && (
                   <Badge variant="success" className="hidden sm:inline-flex">
                     <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    ISLRTC Chart
+                    {selectedEntry.category === "word"
+                      ? "CC BY-SA 4.0"
+                      : "ISLRTC Chart"}
                   </Badge>
                 )}
                 <div

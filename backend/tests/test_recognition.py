@@ -20,6 +20,7 @@ import pytest
 from app import create_app
 from app.modules.recognition import (
     HAND_FEATURE_SIZE,
+    INTER_HAND_FEATURE_SIZE,
     NUM_LANDMARKS,
     TOTAL_FEATURE_SIZE,
     DetectorNotReadyError,
@@ -36,6 +37,7 @@ from app.modules.recognition import (
     extract_feature_vector,
     normalize_single_hand,
 )
+from app.modules.recognition.train_alphabet_model import verify_matching_labels
 
 
 def _encode_test_png(width: int = 128, height: int = 128, color=(40, 80, 120)) -> bytes:
@@ -118,7 +120,11 @@ def test_health_endpoint_preserved():
     assert resp.get_json()["status"] == "ok"
 
 
-def test_default_status_honestly_reports_not_ready():
+def test_default_status_honestly_reports_not_ready(tmp_path: Path, monkeypatch):
+    # Isolate test from any local binary assets installed under backend/data/models/
+    monkeypatch.setenv("HAND_LANDMARKER_MODEL_PATH", str(tmp_path / "missing.task"))
+    monkeypatch.setenv("RECOGNITION_MODEL_PATH", str(tmp_path / "missing.joblib"))
+
     app = create_app("development")
     client = app.test_client()
     resp = client.get("/api/recognition/status")
@@ -126,9 +132,12 @@ def test_default_status_honestly_reports_not_ready():
     data = resp.get_json()
     assert data["ready_for_inference"] is False
     assert data["feature_size"] == TOTAL_FEATURE_SIZE
+    assert data["feature_size"] == 133
     assert data["detector"]["max_hands"] == 2
     assert data["detector"]["ready"] is False
+    assert data["detector"]["reason"] == "landmarker_model_missing"
     assert data["model"]["loaded"] is False
+    assert data["model"]["reason"] == "model_not_found"
 
 
 # ---------------------------------------------------------------------------
@@ -204,22 +213,83 @@ def test_feature_vector_zero_scale_guard():
 def test_feature_vector_handedness_slot_ordering():
     left = _make_hand("Left", offset=(0.0, 0.0, 0.0), scale=1.0)
     right = _make_hand("Right", offset=(0.2, 0.1, 0.0), scale=1.2)
+    inter_start = HAND_FEATURE_SIZE * 2
+
+    assert TOTAL_FEATURE_SIZE == HAND_FEATURE_SIZE * 2 + INTER_HAND_FEATURE_SIZE == 133
 
     only_left = extract_feature_vector([left])
     assert only_left.shape == (TOTAL_FEATURE_SIZE,)
     assert np.any(only_left[:HAND_FEATURE_SIZE] != 0.0)
-    assert np.all(only_left[HAND_FEATURE_SIZE:] == 0.0)
+    assert np.all(only_left[HAND_FEATURE_SIZE:inter_start] == 0.0)
+    assert np.all(only_left[inter_start : inter_start + 5] == 0.0)
+    assert only_left[inter_start + 5] == 1.0  # left_present
+    assert only_left[inter_start + 6] == 0.0  # right_present
 
     only_right = extract_feature_vector([right])
     assert np.all(only_right[:HAND_FEATURE_SIZE] == 0.0)
-    assert np.any(only_right[HAND_FEATURE_SIZE:] != 0.0)
+    assert np.any(only_right[HAND_FEATURE_SIZE:inter_start] != 0.0)
+    assert np.all(only_right[inter_start : inter_start + 5] == 0.0)
+    assert only_right[inter_start + 5] == 0.0  # left_present
+    assert only_right[inter_start + 6] == 1.0  # right_present
 
     lr = extract_feature_vector([left, right])
     rl = extract_feature_vector([right, left])
     assert np.allclose(lr, rl)
+    assert lr[inter_start + 5] == 1.0
+    assert lr[inter_start + 6] == 1.0
+    assert lr[inter_start + 3] > 0.0  # non-zero wrist distance
+    assert 0.0 < lr[inter_start + 4] < 1.0  # relative scale ratio
 
     with pytest.raises(ValueError):
         extract_feature_vector([])
+
+
+def test_two_hand_relative_geometry_invariance_and_sensitivity():
+    inter_start = HAND_FEATURE_SIZE * 2
+
+    left_a = _make_hand("Left", offset=(0.1, 0.2, 0.0), scale=1.0)
+    right_a = _make_hand("Right", offset=(0.3, 0.25, 0.05), scale=1.0)
+
+    # Shift both hands together & scale uniformly -> all 133 features stay identical
+    shift = (0.4, -0.1, 0.2)
+    scale_factor = 2.5
+    left_b = _make_hand(
+        "Left",
+        offset=(
+            shift[0] + scale_factor * 0.1,
+            shift[1] + scale_factor * 0.2,
+            shift[2] + scale_factor * 0.0,
+        ),
+        scale=scale_factor * 1.0,
+    )
+    right_b = _make_hand(
+        "Right",
+        offset=(
+            shift[0] + scale_factor * 0.3,
+            shift[1] + scale_factor * 0.25,
+            shift[2] + scale_factor * 0.05,
+        ),
+        scale=scale_factor * 1.0,
+    )
+
+    vec_a = extract_feature_vector([left_a, right_a])
+    vec_b = extract_feature_vector([left_b, right_b])
+    assert np.allclose(vec_a, vec_b, atol=1e-5)
+
+    # Move only the right hand farther away -> local shapes stay same, inter-hand offset changes
+    right_far = _make_hand("Right", offset=(0.9, 0.25, 0.05), scale=1.0)
+    vec_far = extract_feature_vector([left_a, right_far])
+    assert np.allclose(vec_a[:inter_start], vec_far[:inter_start], atol=1e-5)
+    assert not np.allclose(vec_a[inter_start : inter_start + 4], vec_far[inter_start : inter_start + 4])
+    assert vec_far[inter_start + 3] > vec_a[inter_start + 3]
+
+
+def test_train_split_label_verification():
+    verify_matching_labels(["A", "B"], ["A", "B"], ["A", "B"])
+    with pytest.raises(ValueError, match="Validation labels"):
+        verify_matching_labels(["A", "B"], ["A", "C"], ["A", "B"])
+    with pytest.raises(ValueError, match="Testing labels"):
+        verify_matching_labels(["A", "B"], ["A", "B"], ["A"])
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +321,7 @@ def test_model_loader_missing_and_invalid_bundles(tmp_path: Path):
 
     bad_size = tmp_path / "bad_size.joblib"
     joblib.dump(
-        {"model": _StubProbabilityClassifier([0.5, 0.5]), "labels": ["A", "B"], "feature_size": 63},
+        {"model": _StubProbabilityClassifier([0.5, 0.5]), "labels": ["A", "B"], "feature_size": 126},
         bad_size,
     )
     assert ISLAlphabetPredictor(bad_size).get_status()["reason"] == "feature_size_mismatch"

@@ -38,7 +38,7 @@ class PredictionCandidate:
 
 @dataclass(frozen=True)
 class PredictionResult:
-    """Outcome of running a trained classifier on a 126-dim feature vector."""
+    """Outcome of running a trained classifier on a 133-dim feature vector."""
 
     status: str  # "recognized" | "low_confidence"
     prediction: str | None

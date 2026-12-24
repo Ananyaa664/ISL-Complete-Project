@@ -2,10 +2,7 @@
 
 REST endpoints exposed by the Flask backend for Indian Sign Language (ISL) alphabet recognition.
 
-> **Current Status:** The API, frame validator, MediaPipe Tasks `HandLandmarker` wrapper, 126-feature landmark extractor (supporting both one-handed and two-handed ISL signs), model loader, and training script are implemented and unit-tested. **Live recognition is not active yet** because two real binary model assets are not yet present in `backend/data/models/`:
->
-> 1. `hand_landmarker.task` — official MediaPipe Hand Landmarker task asset.
-> 2. `isl_alphabet_model.joblib` — trained scikit-learn classifier produced from a real labeled ISL alphabet dataset.
+> **Current Status:** The API, frame validator, MediaPipe Tasks `HandLandmarker` wrapper, 133-feature landmark extractor (preserving both single-hand shape and two-hand relative 3D geometry for ISL signs), model loader, and pre-split training script are implemented and unit-tested. The MediaPipe `hand_landmarker.task` asset is installed locally; live recognition remains inactive until a trained `isl_alphabet_model.joblib` classifier is produced from a real labeled ISL alphabet dataset.
 
 The API never generates fake predictions or fabricated confidence values.
 
@@ -22,7 +19,7 @@ Example response when model assets are absent (`200 OK`):
 ```json
 {
   "ready_for_inference": false,
-  "feature_size": 126,
+  "feature_size": 133,
   "max_image_bytes": 5242880,
   "max_dimension": 1280,
   "detector": {
@@ -45,7 +42,7 @@ Example response when model assets are absent (`200 OK`):
     "message": "No trained ISL alphabet model found...",
     "num_classes": 0,
     "labels": [],
-    "feature_size": 126,
+    "feature_size": 133,
     "confidence_threshold": 0.7,
     "metadata": {}
   }
@@ -98,27 +95,31 @@ Example `recognized` response (`200 OK`):
 
 ---
 
-## Feature Representation (126 floats)
+## Feature Representation (133 floats)
 
-Each frame is encoded into a fixed 126-element `float32` vector to support both one-handed and two-handed Indian Sign Language signs:
+Each frame is encoded into a fixed 133-element `float32` vector to preserve both individual hand shapes and relative 3D geometry between two hands (translation-, uniform-scale-, and hand-order-invariant):
 
-- `[0..62]` — Left hand (21 landmarks × `x, y, z`)
-- `[63..125]` — Right hand (21 landmarks × `x, y, z`)
-- Present hands are normalized relative to the wrist (landmark `0`) and scaled by the max Euclidean distance from the wrist.
-- Absent hands are zero-padded.
+- `[0..62]` — Left hand local shape (21 landmarks × `x, y, z`, wrist-relative and scaled by left hand max radial distance; zero-padded if absent).
+- `[63..125]` — Right hand local shape (21 landmarks × `x, y, z`, wrist-relative and scaled by right hand max radial distance; zero-padded if absent).
+- `[126..128]` — Normalized inter-hand wrist offset `(right_wrist - left_wrist) / max(left_scale, right_scale)` (zero if < 2 hands).
+- `[129]` — Normalized Euclidean wrist-to-wrist distance (zero if < 2 hands).
+- `[130]` — Relative scale ratio `left_scale / (left_scale + right_scale)` (zero if < 2 hands).
+- `[131]` — Left hand presence flag (`1.0` or `0.0`).
+- `[132]` — Right hand presence flag (`1.0` or `0.0`).
 
 ---
 
 ## Enabling Genuine Recognition
 
-1. Download the official MediaPipe `hand_landmarker.task` file and place it at:
+1. Ensure the official MediaPipe `hand_landmarker.task` file is at:
    `backend/data/models/hand_landmarker.task`
-2. Place a real labeled ISL alphabet image dataset at:
-   `backend/data/raw/isl_alphabet/<LETTER>/*.jpg`
-3. Train the classifier from `backend/`:
+2. Extract a real pre-split ISL alphabet dataset under `backend/data/raw/` (e.g. RealSign with separate `Training/`, `Validation/`, and `Testing/` folders).
+3. Train the classifier from `backend/` (test set is strictly held out from training and model selection):
    ```powershell
    .\.venv\Scripts\python.exe -m app.modules.recognition.train_alphabet_model `
-     --dataset data/raw/isl_alphabet `
+     --train-dir data/raw/realsign_isl/Training `
+     --val-dir data/raw/realsign_isl/Validation `
+     --test-dir data/raw/realsign_isl/Testing `
      --landmarker data/models/hand_landmarker.task `
      --output data/models/isl_alphabet_model.joblib
    ```

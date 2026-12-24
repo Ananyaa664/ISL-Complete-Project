@@ -2,6 +2,7 @@
 
 from app.modules.recognition.feature_extractor import (
     HAND_FEATURE_SIZE,
+    INTER_HAND_FEATURE_SIZE,
     NUM_LANDMARKS,
     TOTAL_FEATURE_SIZE,
     HandLandmarks,
@@ -35,6 +36,7 @@ __all__ = [
     "DecodedFrame",
     "DetectorNotReadyError",
     "HAND_FEATURE_SIZE",
+    "INTER_HAND_FEATURE_SIZE",
     "HandDetectionResult",
     "HandLandmarks",
     "ISLAlphabetPredictor",

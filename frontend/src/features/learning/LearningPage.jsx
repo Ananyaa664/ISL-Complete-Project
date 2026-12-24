@@ -1,51 +1,462 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   BookOpenCheck,
   Camera,
   CheckCircle2,
   GraduationCap,
+  Hand,
+  Hash,
   HelpCircle,
-  MessageSquare,
+  Info,
+  RefreshCw,
+  RotateCcw,
   Type,
   XCircle,
 } from "lucide-react";
 import Card from "../../components/ui/Card.jsx";
 import Badge from "../../components/ui/Badge.jsx";
+import Button from "../../components/ui/Button.jsx";
 import EmptyState from "../../components/ui/EmptyState.jsx";
+import ErrorState from "../../components/ui/ErrorState.jsx";
+import LoadingState from "../../components/ui/LoadingState.jsx";
 import MediaStage from "../../components/ui/MediaStage.jsx";
 import WebcamPanel from "../../components/ui/WebcamPanel.jsx";
+import { fetchDictionaryEntries } from "../../api/dictionary.js";
+import {
+  fetchRecognitionStatus,
+  recognizeFrameBlob,
+} from "../../api/recognition.js";
+import { useWebcam } from "../../hooks/useWebcam.js";
+import { createPredictionSmoother } from "../../utils/predictionSmoother.js";
+import {
+  LEARNING_FEEDBACK,
+  evaluateLessonAttempt,
+  filterPlayableLessons,
+} from "../../utils/learningProgress.js";
+
+const CAPTURE_INTERVAL_MS = 450;
+const SMOOTH_WINDOW_SIZE = 5;
+const SMOOTH_MIN_VOTES = 3;
+const AUTO_ADVANCE_DELAY_MS = 1400;
 
 const LEARNING_CATEGORIES = [
   {
-    id: "alphabets",
-    label: "Alphabets",
-    description: "Finger-spelling A–Z handshapes and orientation",
+    id: "alphabet",
+    label: "Alphabets (A–Z)",
+    description: "Webcam practice with automatic A–Z sign recognition",
     icon: Type,
+    supportsAutoRecognition: true,
+    mediaType: "image",
   },
   {
-    id: "basic-words",
-    label: "Basic Words",
-    description: "Everyday greetings, numbers, and common nouns",
+    id: "number",
+    label: "Numbers (0–9)",
+    description: "Reference-based practice using official ISLRTC charts",
+    icon: Hash,
+    supportsAutoRecognition: false,
+    mediaType: "image",
+  },
+  {
+    id: "word",
+    label: "Common Words",
+    description: "Reference video practice from verified ISL dictionary clips",
     icon: BookOpenCheck,
-  },
-  {
-    id: "sentences",
-    label: "Sentences",
-    description: "Short conversational phrases and ISL grammar flow",
-    icon: MessageSquare,
+    supportsAutoRecognition: false,
+    mediaType: "video",
   },
 ];
 
 export default function LearningPage() {
-  const [activeCategory, setActiveCategory] = useState("alphabets");
+  const webcam = useWebcam();
 
-  const currentCategory =
-    LEARNING_CATEGORIES.find((item) => item.id === activeCategory) ||
+  const [activeCategory, setActiveCategory] = useState("alphabet");
+
+  // Shared lessons loaded from Dictionary API, grouped per category
+  const [lessonsState, setLessonsState] = useState({
+    loading: true,
+    error: null,
+    byCategory: { alphabet: [], number: [], word: [] },
+  });
+
+  // Separate navigation index & completion sets per category
+  const [indexByCategory, setIndexByCategory] = useState({
+    alphabet: 0,
+    number: 0,
+    word: 0,
+  });
+  const [completedByCategory, setCompletedByCategory] = useState({
+    alphabet: new Set(),
+    number: new Set(),
+    word: new Set(),
+  });
+
+  // Alphabet-only live practice state
+  const [isPracticing, setIsPracticing] = useState(false);
+  const [backendStatus, setBackendStatus] = useState({
+    loading: true,
+    ready: false,
+    threshold: null,
+    error: null,
+    detail: null,
+  });
+  const [latestResult, setLatestResult] = useState(null);
+  const [smoothed, setSmoothed] = useState({
+    label: null,
+    confidence: null,
+    votes: 0,
+    windowSize: SMOOTH_WINDOW_SIZE,
+    samplesInWindow: 0,
+    isStable: false,
+  });
+  const [inferenceError, setInferenceError] = useState(null);
+  const [isSendingFrame, setIsSendingFrame] = useState(false);
+
+  const smootherRef = useRef(
+    createPredictionSmoother({
+      windowSize: SMOOTH_WINDOW_SIZE,
+      minVotes: SMOOTH_MIN_VOTES,
+    })
+  );
+  const advanceTimerRef = useRef(null);
+  const completedInRunRef = useRef(false);
+
+  const clearAdvanceTimer = useCallback(() => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+  }, []);
+
+  const resetAttemptState = useCallback(() => {
+    clearAdvanceTimer();
+    completedInRunRef.current = false;
+    smootherRef.current.reset();
+    setLatestResult(null);
+    setInferenceError(null);
+    setIsSendingFrame(false);
+    setSmoothed({
+      label: null,
+      confidence: null,
+      votes: 0,
+      windowSize: SMOOTH_WINDOW_SIZE,
+      samplesInWindow: 0,
+      isStable: false,
+    });
+  }, [clearAdvanceTimer]);
+
+  const loadAllLessons = useCallback(async (signal) => {
+    setLessonsState((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const data = await fetchDictionaryEntries({ category: "all" }, signal);
+      const allEntries = Array.isArray(data?.entries) ? data.entries : [];
+      setLessonsState({
+        loading: false,
+        error: null,
+        byCategory: {
+          alphabet: filterPlayableLessons("alphabet", allEntries),
+          number: filterPlayableLessons("number", allEntries),
+          word: filterPlayableLessons("word", allEntries),
+        },
+      });
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      setLessonsState({
+        loading: false,
+        error: err.message || "Unable to load lessons from Dictionary API.",
+        byCategory: { alphabet: [], number: [], word: [] },
+      });
+    }
+  }, []);
+
+  const loadBackendStatus = useCallback(async (signal) => {
+    setBackendStatus((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const data = await fetchRecognitionStatus(signal);
+      setBackendStatus({
+        loading: false,
+        ready: Boolean(data?.ready_for_inference),
+        threshold:
+          typeof data?.model?.confidence_threshold === "number"
+            ? data.model.confidence_threshold
+            : null,
+        error: null,
+        detail: data,
+      });
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      setBackendStatus({
+        loading: false,
+        ready: false,
+        threshold: null,
+        error: err.message || "Unable to reach /api/recognition/status.",
+        detail: null,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadAllLessons(controller.signal);
+    loadBackendStatus(controller.signal);
+    return () => {
+      controller.abort();
+      clearAdvanceTimer();
+    };
+  }, [loadAllLessons, loadBackendStatus, clearAdvanceTimer]);
+
+  const currentMeta =
+    LEARNING_CATEGORIES.find((c) => c.id === activeCategory) ||
     LEARNING_CATEGORIES[0];
+  const currentLessons = lessonsState.byCategory[activeCategory] || [];
+  const currentIndex = indexByCategory[activeCategory] || 0;
+  const currentLesson = currentLessons[currentIndex] || null;
+  const totalLessons = currentLessons.length;
+  const completedSet = completedByCategory[activeCategory];
+  const completedCount = completedSet.size;
+  const progressPercent =
+    totalLessons > 0 ? Math.round(((currentIndex + 1) / totalLessons) * 100) : 0;
+  const isCurrentCompleted = currentLesson
+    ? completedSet.has(currentLesson.id)
+    : false;
+
+  // Stop webcam & practice whenever switching away from Alphabets
+  useEffect(() => {
+    resetAttemptState();
+    if (activeCategory !== "alphabet") {
+      setIsPracticing(false);
+      if (webcam.status !== "idle") {
+        webcam.stop();
+      }
+    }
+  }, [activeCategory, resetAttemptState, webcam.status, webcam.stop]);
+
+  // Reset attempt state when moving between lessons inside the active category
+  useEffect(() => {
+    resetAttemptState();
+  }, [currentIndex, resetAttemptState]);
+
+  // Stop practice cleanly if webcam stops or errors out
+  useEffect(() => {
+    if (webcam.status === "idle" || webcam.status === "error") {
+      setIsPracticing(false);
+      resetAttemptState();
+    }
+  }, [webcam.status, resetAttemptState]);
+
+  // Sequential live frame inference ONLY for Alphabets category
+  useEffect(() => {
+    if (
+      activeCategory !== "alphabet" ||
+      !isPracticing ||
+      webcam.status !== "active" ||
+      !backendStatus.ready ||
+      !currentLesson
+    ) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let timerId = null;
+    let activeController = null;
+
+    const tick = async () => {
+      if (cancelled || completedInRunRef.current) return;
+
+      const blob = await webcam.captureFrameBlob({
+        maxWidth: 640,
+        quality: 0.82,
+      });
+      if (cancelled || completedInRunRef.current) return;
+
+      if (!blob) {
+        timerId = window.setTimeout(tick, 250);
+        return;
+      }
+
+      activeController = new AbortController();
+      setIsSendingFrame(true);
+
+      try {
+        const result = await recognizeFrameBlob(blob, activeController.signal);
+        if (cancelled || completedInRunRef.current) return;
+        setInferenceError(null);
+        setLatestResult(result);
+        setSmoothed(smootherRef.current.push(result));
+      } catch (err) {
+        if (cancelled || err.name === "AbortError") return;
+        const message =
+          err.data?.message ||
+          err.data?.error ||
+          err.message ||
+          "Recognition request failed.";
+        setInferenceError(message);
+        setLatestResult(err.data || null);
+        setSmoothed(smootherRef.current.push(null));
+      } finally {
+        if (!cancelled) {
+          setIsSendingFrame(false);
+          if (!completedInRunRef.current) {
+            timerId = window.setTimeout(tick, CAPTURE_INTERVAL_MS);
+          }
+        }
+      }
+    };
+
+    timerId = window.setTimeout(tick, 250);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (activeController) activeController.abort();
+    };
+  }, [
+    activeCategory,
+    isPracticing,
+    webcam.status,
+    webcam.captureFrameBlob,
+    backendStatus.ready,
+    currentLesson,
+  ]);
+
+  const feedback = useMemo(() => {
+    if (activeCategory !== "alphabet") return null;
+    if (!currentLesson || !isPracticing) {
+      return {
+        type: LEARNING_FEEDBACK.IDLE,
+        title: "Ready to practice",
+        message: currentLesson
+          ? `Click Start Practice to enable your webcam and sign letter '${currentLesson.letter}'.`
+          : "Loading A–Z lesson catalog.",
+        detectedLetter: null,
+        confidence: null,
+        shouldMarkMastered: false,
+      };
+    }
+    return evaluateLessonAttempt({
+      targetLetter: currentLesson.letter,
+      latestResult,
+      smoothed,
+      inferenceError,
+    });
+  }, [activeCategory, currentLesson, isPracticing, latestResult, smoothed, inferenceError]);
+
+  // Mark alphabet lesson mastered ONLY on a stable, confident correct prediction
+  useEffect(() => {
+    if (
+      activeCategory !== "alphabet" ||
+      !currentLesson ||
+      !isPracticing ||
+      !feedback?.shouldMarkMastered ||
+      completedInRunRef.current
+    ) {
+      return;
+    }
+
+    completedInRunRef.current = true;
+    setCompletedByCategory((prev) => {
+      const nextSet = new Set(prev.alphabet);
+      nextSet.add(currentLesson.id);
+      return { ...prev, alphabet: nextSet };
+    });
+
+    if (currentIndex < totalLessons - 1) {
+      advanceTimerRef.current = window.setTimeout(() => {
+        setIndexByCategory((prev) => ({
+          ...prev,
+          alphabet:
+            prev.alphabet < totalLessons - 1 ? prev.alphabet + 1 : prev.alphabet,
+        }));
+      }, AUTO_ADVANCE_DELAY_MS);
+    }
+  }, [
+    activeCategory,
+    currentLesson,
+    isPracticing,
+    feedback?.shouldMarkMastered,
+    currentIndex,
+    totalLessons,
+  ]);
+
+  const handleStartPractice = async () => {
+    resetAttemptState();
+    setIsPracticing(true);
+    if (webcam.status !== "active") {
+      await webcam.start();
+    }
+  };
+
+  const handleStopCamera = () => {
+    setIsPracticing(false);
+    resetAttemptState();
+    webcam.stop();
+  };
+
+  const handlePrev = () => {
+    if (currentIndex > 0) {
+      setIndexByCategory((prev) => ({
+        ...prev,
+        [activeCategory]: Math.max(0, prev[activeCategory] - 1),
+      }));
+    }
+  };
+
+  const handleNext = () => {
+    if (currentIndex < totalLessons - 1) {
+      setIndexByCategory((prev) => ({
+        ...prev,
+        [activeCategory]: Math.min(totalLessons - 1, prev[activeCategory] + 1),
+      }));
+    }
+  };
+
+  const handleRetry = () => {
+    resetAttemptState();
+  };
+
+  const handleRestart = () => {
+    clearAdvanceTimer();
+    setCompletedByCategory((prev) => ({
+      ...prev,
+      [activeCategory]: new Set(),
+    }));
+    setIndexByCategory((prev) => ({
+      ...prev,
+      [activeCategory]: 0,
+    }));
+    resetAttemptState();
+  };
+
+  const handleTogglePractised = () => {
+    if (!currentLesson) return;
+    setCompletedByCategory((prev) => {
+      const nextSet = new Set(prev[activeCategory]);
+      if (nextSet.has(currentLesson.id)) {
+        nextSet.delete(currentLesson.id);
+      } else {
+        nextSet.add(currentLesson.id);
+      }
+      return { ...prev, [activeCategory]: nextSet };
+    });
+  };
+
+  const threshold = backendStatus.threshold ?? 0.7;
+  const handsDetected =
+    typeof latestResult?.hands_detected === "number"
+      ? latestResult.hands_detected
+      : null;
+
+  const activeMediaSrc = currentLesson
+    ? currentMeta.mediaType === "video"
+      ? currentLesson.video_url
+      : currentLesson.image_url
+    : null;
 
   return (
     <div className="space-y-6">
-      {/* Category selector bar */}
+      {/* Category Selector Tabs */}
       <Card noPadding>
         <div
           role="tablist"
@@ -54,6 +465,8 @@ export default function LearningPage() {
         >
           {LEARNING_CATEGORIES.map(({ id, label, description, icon: Icon }) => {
             const isSelected = activeCategory === id;
+            const catTotal = (lessonsState.byCategory[id] || []).length;
+            const catDone = (completedByCategory[id] || new Set()).size;
             return (
               <button
                 key={id}
@@ -77,9 +490,11 @@ export default function LearningPage() {
                   <Icon className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold">{label}</span>
-                    {isSelected && <Badge variant="primary">Selected</Badge>}
+                    <Badge variant={catDone > 0 ? "success" : isSelected ? "primary" : "neutral"}>
+                      {catDone}/{catTotal}
+                    </Badge>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">{description}</p>
                 </div>
@@ -89,94 +504,450 @@ export default function LearningPage() {
         </div>
       </Card>
 
-      {/* Main split workspace */}
+      {/* Progress & Navigation Bar */}
+      <Card
+        title={currentMeta.label}
+        subtitle={
+          currentMeta.supportsAutoRecognition
+            ? "Live webcam verification via the existing ISL alphabet recognition API"
+            : "Reference-based practice — automatic recognition is not available for this category yet"
+        }
+        icon={currentMeta.icon}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="primary">
+              {totalLessons > 0 ? `${currentIndex + 1}/${totalLessons}` : "0/0"}
+            </Badge>
+            <Badge variant={completedCount > 0 ? "success" : "neutral"}>
+              {completedCount}{" "}
+              {currentMeta.supportsAutoRecognition ? "mastered" : "practised"}
+            </Badge>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div
+            className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
+            role="progressbar"
+            aria-valuenow={progressPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`${currentMeta.label} lesson progress`}
+          >
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={ArrowLeft}
+                disabled={currentIndex <= 0}
+                onClick={handlePrev}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={ArrowRight}
+                disabled={totalLessons === 0 || currentIndex >= totalLessons - 1}
+                onClick={handleNext}
+              >
+                Next
+              </Button>
+              {currentMeta.supportsAutoRecognition && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  icon={RefreshCw}
+                  disabled={!currentLesson}
+                  onClick={handleRetry}
+                >
+                  Retry
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={RotateCcw}
+                disabled={totalLessons === 0}
+                onClick={handleRestart}
+              >
+                Restart
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {currentMeta.supportsAutoRecognition ? (
+                webcam.status === "active" && isPracticing ? (
+                  <Button variant="danger" size="sm" onClick={handleStopCamera}>
+                    Stop Camera
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={Camera}
+                    disabled={!currentLesson}
+                    onClick={handleStartPractice}
+                  >
+                    Start Practice
+                  </Button>
+                )
+              ) : (
+                <Button
+                  variant={isCurrentCompleted ? "secondary" : "primary"}
+                  size="sm"
+                  icon={CheckCircle2}
+                  disabled={!currentLesson}
+                  onClick={handleTogglePractised}
+                >
+                  {isCurrentCompleted ? "Practised ✓" : "Mark as practised"}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Main Split Workspace */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Learning Content Display */}
+        {/* Reference Lesson Column */}
         <div className="xl:col-span-6 flex flex-col gap-6">
           <Card
-            title={`${currentCategory.label} — Lesson Content`}
-            subtitle={currentCategory.description}
+            title={
+              currentLesson
+                ? `${currentLesson.title} — Reference ${
+                    currentMeta.mediaType === "video" ? "Video" : "Sign"
+                  }`
+                : "Lesson Content"
+            }
+            subtitle={
+              currentLesson
+                ? `${currentLesson.handedness} · ${
+                    currentMeta.id === "word"
+                      ? "CC BY-SA 4.0 ISL corpus"
+                      : "Official ISLRTC chart"
+                  }`
+                : "Loading lessons from the shared Dictionary catalog"
+            }
             icon={GraduationCap}
-            action={<Badge variant="neutral">0 lessons loaded</Badge>}
+            action={
+              currentLesson ? (
+                <Badge variant={isCurrentCompleted ? "success" : "neutral"}>
+                  {isCurrentCompleted
+                    ? currentMeta.supportsAutoRecognition
+                      ? "Mastered"
+                      : "Practised"
+                    : "Not completed yet"}
+                </Badge>
+              ) : null
+            }
           >
-            <MediaStage
-              type="video"
-              emptyTitle={`No ${currentCategory.label.toLowerCase()} lessons loaded`}
-              emptyDescription="Lesson cards and verified ISL demonstration videos will appear here once connected to GET /api/learning/lessons on the Flask backend."
-              aspectClass="aspect-video"
-            />
-
-            <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/60">
-              <EmptyState
-                compact
-                icon={currentCategory.icon}
-                title={`Waiting for ${currentCategory.label.toLowerCase()} curriculum`}
-                description="Select lessons, step-by-step handshape guidance, and practice prompts will populate this area once backend content is added."
+            {lessonsState.loading ? (
+              <LoadingState
+                label="Loading lessons..."
+                detail="Fetching verified signs from /api/dictionary/entries."
               />
-            </div>
+            ) : lessonsState.error ? (
+              <ErrorState
+                title="Unable to load lessons"
+                message={lessonsState.error}
+                onRetry={() => loadAllLessons()}
+                retryLabel="Retry"
+                compact
+              />
+            ) : !currentLesson ? (
+              <EmptyState
+                icon={GraduationCap}
+                title={`No playable ${currentMeta.label.toLowerCase()} lessons available`}
+                description="Only verified signs with available reference assets are shown here."
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/40 px-4 py-3">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
+                      Current Sign
+                    </p>
+                    <p className="text-3xl font-bold tracking-tight text-slate-900">
+                      {currentLesson.name}
+                    </p>
+                  </div>
+                  <Badge variant="violet" className="capitalize">
+                    <Hand className="h-3 w-3" aria-hidden="true" />
+                    {currentLesson.handedness}
+                  </Badge>
+                </div>
+
+                <MediaStage
+                  type={currentMeta.mediaType}
+                  src={activeMediaSrc}
+                  alt={`ISL reference for ${currentLesson.title}`}
+                  emptyTitle={`Reference ${currentMeta.mediaType} unavailable for ${currentLesson.title}`}
+                  emptyDescription="No verified asset was found for this lesson."
+                  aspectClass="aspect-video"
+                />
+
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Meaning &amp; Guidance
+                  </p>
+                  <p className="mt-1.5 text-xs font-medium text-slate-800">
+                    {currentLesson.meaning}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    {currentLesson.description}
+                  </p>
+                </div>
+              </div>
+            )}
           </Card>
         </div>
 
-        {/* Webcam Practice & Feedback */}
+        {/* Right Column: Auto Webcam Practice (Alphabets) OR Reference Practice (Numbers / Words) */}
         <div className="xl:col-span-6 flex flex-col gap-6">
-          <Card
-            title="Webcam Practice Area"
-            subtitle="Preview your hand posture alongside the active lesson"
-            icon={Camera}
-            action={<Badge variant="neutral">Practice Mode Idle</Badge>}
-          >
-            <WebcamPanel
-              title="ISL practice webcam feed"
-              idleTitle="Practice camera is off"
-              idleDescription="Enable your webcam to practice hand positioning. Automated correctness checking will activate once the Flask evaluation model is connected."
-              activeStatusLabel="Evaluation model not connected"
-            />
-          </Card>
+          {currentMeta.supportsAutoRecognition ? (
+            <>
+              <Card
+                title="Webcam Practice Area"
+                subtitle="Sign the target letter to advance automatically once confidently recognized"
+                icon={Camera}
+                action={
+                  <Badge
+                    variant={
+                      backendStatus.ready
+                        ? isPracticing && webcam.status === "active"
+                          ? "primary"
+                          : "neutral"
+                        : "warning"
+                    }
+                    dot
+                  >
+                    {backendStatus.loading
+                      ? "Checking API"
+                      : !backendStatus.ready
+                        ? "Backend not ready"
+                        : isPracticing && webcam.status === "active"
+                          ? isSendingFrame
+                            ? "Analyzing..."
+                            : "Practicing"
+                          : "Idle"}
+                  </Badge>
+                }
+              >
+                {backendStatus.error && (
+                  <div className="mb-4">
+                    <ErrorState
+                      title="Recognition backend unreachable"
+                      message={backendStatus.error}
+                      onRetry={() => loadBackendStatus()}
+                      retryLabel="Retry status"
+                      compact
+                    />
+                  </div>
+                )}
 
-          <Card
-            title="Practice Feedback"
-            subtitle="Real-time correct or incorrect evaluation returned for your signed attempt"
-            icon={HelpCircle}
-            action={<Badge variant="neutral">No attempt yet</Badge>}
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex items-start gap-3 rounded-xl border border-emerald-200/60 bg-emerald-50/40 p-3.5 opacity-70">
-                <CheckCircle2
-                  className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
-                  aria-hidden="true"
+                {!backendStatus.loading &&
+                  !backendStatus.error &&
+                  !backendStatus.ready && (
+                    <div className="mb-4">
+                      <ErrorState
+                        title="Recognition model not ready"
+                        message={
+                          backendStatus.detail?.model?.message ||
+                          backendStatus.detail?.detector?.message ||
+                          "Ensure hand_landmarker.task and isl_alphabet_model.joblib exist in backend/data/models/."
+                        }
+                        onRetry={() => loadBackendStatus()}
+                        retryLabel="Recheck"
+                        compact
+                      />
+                    </div>
+                  )}
+
+                <WebcamPanel
+                  webcam={webcam}
+                  title="ISL practice webcam feed"
+                  idleTitle="Practice camera is off"
+                  idleDescription="Click Start Practice to open your webcam and practice the current ISL letter."
+                  activeStatusLabel={
+                    isPracticing && backendStatus.ready
+                      ? `Target: ${currentLesson?.letter || "—"}`
+                      : "Practice idle"
+                  }
+                  activeStatusVariant={
+                    isPracticing && backendStatus.ready ? "primary" : "neutral"
+                  }
+                  extraBadges={
+                    webcam.status === "active" && handsDetected !== null ? (
+                      <Badge variant={handsDetected === 0 ? "warning" : "primary"}>
+                        <Hand className="h-3 w-3" aria-hidden="true" />
+                        {handsDetected} {handsDetected === 1 ? "hand" : "hands"}
+                      </Badge>
+                    ) : null
+                  }
+                  bottomNotice={
+                    isPracticing && backendStatus.ready
+                      ? `Unmirrored frame sent to Flask. Requires ${SMOOTH_MIN_VOTES}/${SMOOTH_WINDOW_SIZE} agreeing frames above ${Math.round(
+                          threshold * 100
+                        )}%.`
+                      : "Click Start Practice to begin live feedback."
+                  }
+                  footerNote="Frames are sent only to your local Flask server (POST /api/recognition/predict)."
                 />
-                <div>
-                  <p className="text-xs font-semibold text-emerald-800">
-                    Correct Sign
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-emerald-700/80">
-                    Appears when your attempt matches the target lesson sign.
-                  </p>
-                </div>
-              </div>
+              </Card>
 
-              <div className="flex items-start gap-3 rounded-xl border border-rose-200/60 bg-rose-50/40 p-3.5 opacity-70">
-                <XCircle
-                  className="mt-0.5 h-5 w-5 shrink-0 text-rose-600"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-xs font-semibold text-rose-800">
-                    Needs Adjustment
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-rose-700/80">
-                    Appears with guidance when the backend detects a mismatch.
-                  </p>
+              <Card
+                title="Practice Feedback"
+                subtitle="Live evaluation against the current target letter"
+                icon={HelpCircle}
+                action={
+                  <Badge
+                    variant={
+                      feedback?.type === LEARNING_FEEDBACK.CORRECT
+                        ? "success"
+                        : feedback?.type === LEARNING_FEEDBACK.INCORRECT ||
+                            feedback?.type === LEARNING_FEEDBACK.ERROR
+                          ? "danger"
+                          : feedback?.type === LEARNING_FEEDBACK.LOW_CONFIDENCE ||
+                              feedback?.type === LEARNING_FEEDBACK.NO_HAND
+                            ? "warning"
+                            : "neutral"
+                    }
+                  >
+                    {feedback?.type === LEARNING_FEEDBACK.CORRECT
+                      ? "Correct"
+                      : feedback?.type === LEARNING_FEEDBACK.INCORRECT
+                        ? "Incorrect"
+                        : feedback?.type === LEARNING_FEEDBACK.LOW_CONFIDENCE
+                          ? "Low confidence"
+                          : feedback?.type === LEARNING_FEEDBACK.NO_HAND
+                            ? "No hand"
+                            : feedback?.type === LEARNING_FEEDBACK.ERROR
+                              ? "Error"
+                              : "Idle"}
+                  </Badge>
+                }
+              >
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded-xl border p-4 ${
+                    feedback?.type === LEARNING_FEEDBACK.CORRECT
+                      ? "border-emerald-200 bg-emerald-50/70"
+                      : feedback?.type === LEARNING_FEEDBACK.INCORRECT ||
+                          feedback?.type === LEARNING_FEEDBACK.ERROR
+                        ? "border-rose-200 bg-rose-50/70"
+                        : feedback?.type === LEARNING_FEEDBACK.LOW_CONFIDENCE ||
+                            feedback?.type === LEARNING_FEEDBACK.NO_HAND
+                          ? "border-amber-200 bg-amber-50/70"
+                          : "border-slate-200/80 bg-slate-50/70"
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    {feedback?.type === LEARNING_FEEDBACK.CORRECT ? (
+                      <CheckCircle2
+                        className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
+                        aria-hidden="true"
+                      />
+                    ) : feedback?.type === LEARNING_FEEDBACK.INCORRECT ||
+                      feedback?.type === LEARNING_FEEDBACK.ERROR ? (
+                      <XCircle
+                        className="mt-0.5 h-5 w-5 shrink-0 text-rose-600"
+                        aria-hidden="true"
+                      />
+                    ) : feedback?.type === LEARNING_FEEDBACK.LOW_CONFIDENCE ||
+                      feedback?.type === LEARNING_FEEDBACK.NO_HAND ? (
+                      <AlertTriangle
+                        className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <HelpCircle
+                        className="mt-0.5 h-5 w-5 shrink-0 text-slate-500"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {feedback?.title}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                        {feedback?.message}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              </Card>
+            </>
+          ) : (
+            <Card
+              title="Reference-Based Practice"
+              subtitle={`Self-paced practice for ${currentMeta.label}`}
+              icon={Info}
+              action={<Badge variant="warning">Manual check</Badge>}
+            >
+              <div className="space-y-4">
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-4">
+                  <div className="flex items-start gap-3">
+                    <Info
+                      className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-sm font-semibold text-amber-900">
+                        Automatic recognition not available yet
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-amber-800/90">
+                        The current trained recognition model only supports ISL
+                        alphabets (A–Z). Frames are not sent to the alphabet
+                        model for {currentMeta.label.toLowerCase()} so feedback
+                        is never misleading.
+                      </p>
+                    </div>
+                  </div>
+                </div>
 
-            <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-500">
-              No practice evaluation is currently active. Feedback is never
-              simulated — it will connect to{" "}
-              <code>POST /api/learning/evaluate</code>.
-            </div>
-          </Card>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
+                  <p className="text-xs leading-relaxed text-slate-700">
+                    Study the reference{" "}
+                    {currentMeta.mediaType === "video" ? "video" : "image"} on
+                    the left, practice the sign yourself, and mark it as
+                    practised when you feel comfortable.
+                  </p>
+
+                  <Button
+                    variant={isCurrentCompleted ? "secondary" : "primary"}
+                    icon={CheckCircle2}
+                    disabled={!currentLesson}
+                    onClick={handleTogglePractised}
+                    className="w-full"
+                  >
+                    {isCurrentCompleted
+                      ? "Marked as practised (click to undo)"
+                      : "Mark as practised"}
+                  </Button>
+                </div>
+
+                {currentLesson?.source && (
+                  <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Source
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {currentLesson.source}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
         </div>
       </div>
     </div>

@@ -11,15 +11,21 @@ import { useWebcam } from "../../hooks/useWebcam.js";
  * Does NOT simulate sign recognition or AI landmark tracking.
  */
 export default function WebcamPanel({
+  webcam = null,
   title = "Camera feed",
   idleTitle = "Webcam is turned off",
   idleDescription = "Enable your camera to preview your live video feed. Sign recognition processing will connect when the Flask ML backend is ready.",
   activeStatusLabel = "Model not connected",
+  activeStatusVariant = "warning",
+  extraBadges = null,
+  bottomNotice = "Live video preview only — AI sign recognition is not connected yet.",
+  footerNote = "Video stays local in your browser until backend inference is enabled.",
   aspectClass = "aspect-video",
   className = "",
 }) {
+  const internalWebcam = useWebcam();
   const { videoRef, status, error, isMirrored, toggleMirror, start, stop } =
-    useWebcam();
+    webcam || internalWebcam;
 
   return (
     <div className={`flex flex-col gap-3 ${className}`}>
@@ -48,11 +54,16 @@ export default function WebcamPanel({
               <Badge variant="success" dot>
                 Camera live
               </Badge>
-              <Badge variant="warning">{activeStatusLabel}</Badge>
+              {activeStatusLabel && (
+                <Badge variant={activeStatusVariant}>{activeStatusLabel}</Badge>
+              )}
+              {extraBadges}
             </div>
-            <div className="pointer-events-none absolute bottom-3 left-3 right-3 rounded-xl bg-slate-950/75 px-3 py-2 text-xs text-slate-200 backdrop-blur-sm">
-              Live video preview only — AI sign recognition is not connected yet.
-            </div>
+            {bottomNotice && (
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 rounded-xl bg-slate-950/75 px-3 py-2 text-xs text-slate-200 backdrop-blur-sm">
+                {bottomNotice}
+              </div>
+            )}
           </>
         ) : status === "loading" ? (
           <div className="w-full px-4">
@@ -91,7 +102,7 @@ export default function WebcamPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
-          <span>Video stays local in your browser until backend inference is enabled.</span>
+          <span>{footerNote}</span>
         </div>
 
         <div className="flex items-center gap-2">

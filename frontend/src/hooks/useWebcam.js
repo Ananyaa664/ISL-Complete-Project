@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export function useWebcam() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const canvasRef = useRef(null);
   const [status, setStatus] = useState("idle"); // "idle" | "loading" | "active" | "error"
   const [error, setError] = useState(null);
   const [isMirrored, setIsMirrored] = useState(true);
@@ -77,6 +78,50 @@ export function useWebcam() {
     }
   }, [stopTracks]);
 
+  /**
+   * Capture the current live video frame as a JPEG Blob (unmirrored raw camera
+   * frame so physical handedness matches the MediaPipe / training orientation).
+   * Returns null if the video element is not ready yet.
+   */
+  const captureFrameBlob = useCallback(
+    ({ maxWidth = 640, quality = 0.82 } = {}) => {
+      const video = videoRef.current;
+      if (
+        !video ||
+        video.readyState < 2 ||
+        video.videoWidth === 0 ||
+        video.videoHeight === 0
+      ) {
+        return Promise.resolve(null);
+      }
+
+      if (!canvasRef.current) {
+        canvasRef.current = document.createElement("canvas");
+      }
+      const canvas = canvasRef.current;
+      const scale =
+        video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+      const width = Math.max(32, Math.round(video.videoWidth * scale));
+      const height = Math.max(32, Math.round(video.videoHeight * scale));
+
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        return Promise.resolve(null);
+      }
+      ctx.drawImage(video, 0, 0, width, height);
+
+      return new Promise((resolve) => {
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+      });
+    },
+    []
+  );
+
   useEffect(() => {
     if (status === "active" && videoRef.current && streamRef.current) {
       videoRef.current.srcObject = streamRef.current;
@@ -93,6 +138,7 @@ export function useWebcam() {
     error,
     isMirrored,
     toggleMirror: () => setIsMirrored((prev) => !prev),
+    captureFrameBlob,
     start,
     stop,
   };

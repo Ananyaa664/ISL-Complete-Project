@@ -2,15 +2,87 @@
 
 from __future__ import annotations
 
+import base64
+
+import cv2
 import numpy as np
 import pytest
 
 from app import create_app
-from app.modules.recognition.feature_extractor import TOTAL_FEATURE_SIZE
+from app.modules.recognition.feature_extractor import (
+    HandLandmarks,
+    LandmarkPoint,
+    TOTAL_FEATURE_SIZE,
+)
+from app.modules.recognition.hand_detector import HandDetectionResult
+from app.modules.recognition.pipeline import ISLRecognitionPipeline
 from app.modules.recognition.train_word_model import (
     SEQUENCE_FEATURE_SIZE,
     summarize_landmark_sequence,
 )
+
+
+def _tiny_jpeg_data_url() -> str:
+    img = np.zeros((32, 32, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+class _FakeDetector:
+    def __init__(self, hand_counts: list[int]):
+        self._hand_counts = hand_counts
+        self._idx = 0
+
+    def get_status(self):
+        return {"ready": True, "message": None}
+
+    def detect(self, rgb_image):
+        count = self._hand_counts[self._idx % len(self._hand_counts)]
+        self._idx += 1
+        h, w = rgb_image.shape[:2]
+        hands = []
+        for h_i in range(count):
+            pts = tuple(
+                LandmarkPoint(x=0.1 + i * 0.01 + h_i * 0.2, y=0.2 + i * 0.01, z=0.0)
+                for i in range(21)
+            )
+            hands.append(HandLandmarks(landmarks=pts, handedness="Left" if h_i == 0 else "Right", score=0.95))
+        return HandDetectionResult(hands=tuple(hands), image_width=w, image_height=h)
+
+
+class _FakeWordPredictor:
+    def __init__(self, label: str = "HELP", confidence: float = 0.88, feature_size: int = SEQUENCE_FEATURE_SIZE):
+        self.loaded = True
+        self.confidence_threshold = 0.70
+        self._label = label
+        self._confidence = confidence
+        self._feature_size = feature_size
+        self.last_feature_shape = None
+
+    def get_status(self):
+        return {
+            "loaded": True,
+            "feature_size": self._feature_size,
+            "confidence_threshold": self.confidence_threshold,
+            "num_classes": 3,
+            "labels": ["DOCTOR", "HELP", "OTHER"],
+            "message": None,
+        }
+
+    def predict(self, vec):
+        from app.modules.recognition.model_loader import PredictionCandidate, PredictionResult
+
+        self.last_feature_shape = vec.shape
+        is_conf = self._confidence >= self.confidence_threshold
+        return PredictionResult(
+            status="recognized" if is_conf else "low_confidence",
+            prediction=self._label if is_conf else None,
+            raw_prediction=self._label,
+            confidence=self._confidence,
+            threshold=self.confidence_threshold,
+            top_k=(PredictionCandidate(label=self._label, confidence=self._confidence),),
+        )
 
 
 @pytest.fixture()
@@ -97,3 +169,59 @@ def test_summarize_landmark_sequence_shape_and_validation():
         summarize_landmark_sequence(np.zeros((0, TOTAL_FEATURE_SIZE), dtype=np.float32))
     with pytest.raises(ValueError):
         summarize_landmark_sequence(np.zeros((3, 10), dtype=np.float32))
+
+
+def test_predict_sequence_runs_real_summary_inference_and_validates_inputs():
+    predictor = _FakeWordPredictor(label="HELP", confidence=0.88)
+    pipeline = ISLRecognitionPipeline(
+        hand_detector=_FakeDetector([2, 2, 2]),
+        predictor=predictor,
+        sequence_length=20,
+    )
+    app = create_app("testing", recognition_pipelines={"word": pipeline})
+    client = app.test_client()
+
+    frame = _tiny_jpeg_data_url()
+    resp = client.post("/api/recognition/predict-sequence", json={"frames": [frame, frame, frame]})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["mode"] == "word"
+    assert data["status"] == "recognized"
+    assert data["prediction"] == "HELP"
+    assert data["confidence"] == pytest.approx(0.88)
+    assert data["frames_with_hands"] == 3
+    assert data["sequence_length"] == 3
+    assert predictor.last_feature_shape == (SEQUENCE_FEATURE_SIZE,)
+
+    too_long = client.post("/api/recognition/predict-sequence", json={"frames": [frame] * 61})
+    assert too_long.status_code == 400
+    assert too_long.get_json()["code"] == "sequence_too_long"
+
+    bad_item = client.post("/api/recognition/predict-sequence", json={"frames": [frame, 123]})
+    assert bad_item.status_code == 400
+    assert bad_item.get_json()["code"] == "invalid_sequence_frame"
+
+
+def test_predict_sequence_no_hands_and_feature_mismatch():
+    frame = _tiny_jpeg_data_url()
+
+    # Fewer than 2 frames with hands -> no_hand_detected
+    no_hand_pipe = ISLRecognitionPipeline(
+        hand_detector=_FakeDetector([0, 0, 1]),
+        predictor=_FakeWordPredictor(),
+    )
+    client_no_hand = create_app("testing", recognition_pipelines={"word": no_hand_pipe}).test_client()
+    r1 = client_no_hand.post("/api/recognition/predict-sequence", json={"frames": [frame, frame, frame]})
+    assert r1.status_code == 200
+    assert r1.get_json()["status"] == "no_hand_detected"
+    assert r1.get_json()["frames_with_hands"] == 1
+
+    # Wrong feature size -> honest 503 model_not_loaded
+    mismatch_pipe = ISLRecognitionPipeline(
+        hand_detector=_FakeDetector([2, 2]),
+        predictor=_FakeWordPredictor(feature_size=133),
+    )
+    client_mismatch = create_app("testing", recognition_pipelines={"word": mismatch_pipe}).test_client()
+    r2 = client_mismatch.post("/api/recognition/predict-sequence", json={"frames": [frame, frame]})
+    assert r2.status_code == 503
+    assert r2.get_json()["status"] == "model_not_loaded"

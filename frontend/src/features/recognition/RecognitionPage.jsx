@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  BellRing,
   Camera,
   Hand,
   Languages,
@@ -14,6 +15,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import Card from "../../components/ui/Card.jsx";
 import Badge from "../../components/ui/Badge.jsx";
@@ -25,14 +27,30 @@ import WebcamPanel from "../../components/ui/WebcamPanel.jsx";
 import {
   fetchRecognitionStatus,
   recognizeFrameBlob,
+  recognizeWordSequence,
 } from "../../api/recognition.js";
 import { useWebcam } from "../../hooks/useWebcam.js";
 import { SUPPORTED_LANGUAGES } from "../../utils/languages.js";
+import { createEmergencyDetector } from "../../utils/emergencyDetector.js";
+import { createEmergencySiren } from "../../utils/emergencySiren.js";
 import { createPredictionSmoother } from "../../utils/predictionSmoother.js";
 
 const CAPTURE_INTERVAL_MS = 450;
+const WORD_CAPTURE_INTERVAL_MS = 180;
+const WORD_MIN_FRAMES = 10;
+const WORD_DEFAULT_SEQUENCE_LENGTH = 16;
+const WORD_SEND_INTERVAL_MS = 900;
 const SMOOTH_WINDOW_SIZE = 5;
 const SMOOTH_MIN_VOTES = 3;
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Failed to read frame."));
+    reader.readAsDataURL(blob);
+  });
+}
 
 const RECOGNITION_MODES = [
   { id: "alphabet", label: "Alphabets (A–Z)", noun: "alphabet" },
@@ -93,6 +111,89 @@ export default function RecognitionPage() {
   const [speechRate, setSpeechRate] = useState(1);
   const [speechNotice, setSpeechNotice] = useState(null);
 
+  // Manual & automatic Emergency Alert state
+  const [emergencyAlert, setEmergencyAlert] = useState(null);
+  const [emergencyEvents, setEmergencyEvents] = useState([]);
+  const emergencyAlertRef = useRef(null);
+  const sirenRef = useRef(null);
+  const emergencyDetectorRef = useRef(
+    createEmergencyDetector({
+      requiredMatches: 2,
+      minConfidence: 0.7,
+      cooldownMs: 10_000,
+    })
+  );
+  const wordFrameBufferRef = useRef([]);
+
+  useEffect(() => {
+    emergencyAlertRef.current = emergencyAlert;
+  }, [emergencyAlert]);
+
+  const activateEmergencyAlert = useCallback(({ source, label = null, confidence = null }) => {
+    if (emergencyAlertRef.current) return;
+
+    const timestamp = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const audioResult = sirenRef.current
+      ? sirenRef.current.start()
+      : {
+          status: "unavailable",
+          message:
+            "Browser audio is unavailable in this environment. The visual alert is active without siren sound.",
+        };
+
+    const resolvedAudioStatus =
+      audioResult.status === "already_playing"
+        ? "playing"
+        : audioResult.status;
+
+    const isAuto = source === "auto" && Boolean(label);
+    const alertState = {
+      source: isAuto ? "auto" : "manual_demo",
+      detectedLabel: isAuto ? label : null,
+      confidence: isAuto ? confidence : null,
+      triggeredAt: timestamp,
+      audioStatus: resolvedAudioStatus,
+      audioNotice: audioResult.message || null,
+    };
+    emergencyAlertRef.current = alertState;
+    setEmergencyAlert(alertState);
+    setEmergencyEvents((prev) =>
+      [
+        {
+          id: `${Date.now()}`,
+          timestamp,
+          status: "active",
+          label: isAuto
+            ? `Auto-detected ${label}${typeof confidence === "number" ? ` (${(confidence * 100).toFixed(0)}%)` : ""}`
+            : "Manual demo emergency (no sign detected)",
+        },
+        ...prev,
+      ].slice(0, 5)
+    );
+  }, []);
+
+  const handleTriggerDemoEmergency = useCallback(() => {
+    activateEmergencyAlert({ source: "manual_demo" });
+  }, [activateEmergencyAlert]);
+
+  const handleDismissEmergency = useCallback(() => {
+    sirenRef.current?.stop();
+    emergencyDetectorRef.current.markDismissed(Date.now());
+    emergencyAlertRef.current = null;
+    setEmergencyAlert(null);
+    setEmergencyEvents((prev) =>
+      prev.map((event, idx) =>
+        idx === 0 && event.status === "active"
+          ? { ...event, status: "dismissed" }
+          : event
+      )
+    );
+  }, []);
+
   const selectedLanguage =
     SUPPORTED_LANGUAGES.find((lang) => lang.code === targetLanguage) ||
     SUPPORTED_LANGUAGES[0];
@@ -146,9 +247,32 @@ export default function RecognitionPage() {
     return () => controller.abort();
   }, [activeMode, loadBackendStatus]);
 
+  // Initialize Web Audio siren controller once and stop on unmount
+  useEffect(() => {
+    sirenRef.current = createEmergencySiren({
+      onBlocked: (message) => {
+        setEmergencyAlert((prev) =>
+          prev
+            ? {
+                ...prev,
+                audioStatus: "blocked",
+                audioNotice: message,
+              }
+            : prev
+        );
+      },
+    });
+    return () => {
+      sirenRef.current?.stop();
+      sirenRef.current = null;
+    };
+  }, []);
+
   // Clear stale predictions immediately when switching recognition modes
   useEffect(() => {
     smootherRef.current.reset();
+    emergencyDetectorRef.current.reset();
+    wordFrameBufferRef.current = [];
     setLatestResult(null);
     setInferenceError(null);
     setIsSendingFrame(false);
@@ -184,9 +308,10 @@ export default function RecognitionPage() {
     }
   }, [webcam.status, isRecognizing, backendStatus.ready]);
 
-  // Sequential frame capture -> POST /api/recognition/predict (no overlapping requests)
+  // Sequential frame capture -> POST /api/recognition/predict (alphabets & numbers only)
   useEffect(() => {
     if (
+      activeMode === "word" ||
       webcam.status !== "active" ||
       !isRecognizing ||
       !backendStatus.ready
@@ -256,6 +381,121 @@ export default function RecognitionPage() {
     isRecognizing,
     backendStatus.ready,
     activeMode,
+  ]);
+
+  // Temporal sequence buffer -> POST /api/recognition/predict-sequence (word mode only, when model ready)
+  useEffect(() => {
+    if (
+      activeMode !== "word" ||
+      webcam.status !== "active" ||
+      !isRecognizing ||
+      !backendStatus.ready
+    ) {
+      wordFrameBufferRef.current = [];
+      return undefined;
+    }
+
+    const maxSeqLen = Math.min(
+      20,
+      Math.max(
+        WORD_MIN_FRAMES,
+        Number(backendStatus.detail?.sequence_length || WORD_DEFAULT_SEQUENCE_LENGTH)
+      )
+    );
+    let cancelled = false;
+    let captureTimer = null;
+    let sendInFlight = false;
+    let lastSentAt = 0;
+    let activeController = null;
+
+    const tick = async () => {
+      if (cancelled) return;
+      const blob = await webcam.captureFrameBlob({
+        maxWidth: 480,
+        quality: 0.72,
+      });
+      if (cancelled) return;
+
+      if (blob) {
+        try {
+          const dataUrl = await blobToDataUrl(blob);
+          if (cancelled) return;
+          const buf = wordFrameBufferRef.current;
+          buf.push(dataUrl);
+          if (buf.length > maxSeqLen) {
+            buf.shift();
+          }
+
+          const now = Date.now();
+          if (
+            !sendInFlight &&
+            buf.length >= WORD_MIN_FRAMES &&
+            now - lastSentAt >= WORD_SEND_INTERVAL_MS
+          ) {
+            sendInFlight = true;
+            lastSentAt = now;
+            activeController = new AbortController();
+            setIsSendingFrame(true);
+            try {
+              const result = await recognizeWordSequence(
+                buf.slice(),
+                activeController.signal
+              );
+              if (cancelled) return;
+              setInferenceError(null);
+              setLatestResult(result);
+              setSmoothed(smootherRef.current.push(result));
+
+              const decision = emergencyDetectorRef.current.push(result, Date.now());
+              if (decision.shouldTrigger) {
+                activateEmergencyAlert({
+                  source: "auto",
+                  label: decision.label,
+                  confidence: decision.confidence,
+                });
+              }
+            } catch (err) {
+              if (cancelled || err.name === "AbortError") return;
+              const message =
+                err.data?.message ||
+                err.data?.error ||
+                err.message ||
+                "Word sequence recognition request failed.";
+              setInferenceError(message);
+              setLatestResult(err.data || null);
+              setSmoothed(smootherRef.current.push(null));
+              emergencyDetectorRef.current.push(null, Date.now());
+            } finally {
+              sendInFlight = false;
+              if (!cancelled) setIsSendingFrame(false);
+            }
+          }
+        } catch {
+          // Ignore single frame encoding failures and continue sampling
+        }
+      }
+
+      if (!cancelled) {
+        captureTimer = window.setTimeout(tick, WORD_CAPTURE_INTERVAL_MS);
+      }
+    };
+
+    captureTimer = window.setTimeout(tick, 250);
+
+    return () => {
+      cancelled = true;
+      if (captureTimer !== null) window.clearTimeout(captureTimer);
+      if (activeController) activeController.abort();
+      wordFrameBufferRef.current = [];
+    };
+  }, [
+    activeMode,
+    webcam.status,
+    webcam.captureFrameBlob,
+    isRecognizing,
+    backendStatus.ready,
+    backendStatus.detail?.sequence_length,
+    activateEmergencyAlert,
   ]);
 
   const speakText = useCallback(
@@ -405,6 +645,94 @@ export default function RecognitionPage() {
 
   return (
     <div className="space-y-6">
+      {/* Prominent Manual Demo Emergency Alert Banner */}
+      {emergencyAlert && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-2xl border-2 border-rose-500 bg-rose-50 p-5 shadow-lg shadow-rose-500/15"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white shadow-sm animate-pulse">
+                <BellRing className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-rose-900">
+                    {emergencyAlert.source === "auto"
+                      ? `Emergency Alert — ${emergencyAlert.detectedLabel} Detected`
+                      : "Demo Emergency Alert Active"}
+                  </h2>
+                  <Badge variant="danger" dot>
+                    {emergencyAlert.source === "auto"
+                      ? `Automatic Detection${
+                          typeof emergencyAlert.confidence === "number"
+                            ? ` · ${formatPercent(emergencyAlert.confidence)}`
+                            : ""
+                        }`
+                      : "Manual Demo · No Sign Detected"}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-rose-800">
+                  {emergencyAlert.source === "auto" ? (
+                    <>
+                      Triggered automatically at{" "}
+                      <span className="font-semibold tabular-nums">
+                        {emergencyAlert.triggeredAt}
+                      </span>{" "}
+                      after repeated consistent predictions of{" "}
+                      <span className="font-semibold">
+                        {emergencyAlert.detectedLabel}
+                      </span>
+                      . Dismissing silences the siren and starts a short
+                      cooldown.
+                    </>
+                  ) : (
+                    <>
+                      Triggered manually at{" "}
+                      <span className="font-semibold tabular-nums">
+                        {emergencyAlert.triggeredAt}
+                      </span>{" "}
+                      to demonstrate the emergency alert workflow. Automatic
+                      emergency-sign detection requires a trained word model
+                      (no sign was detected for this demo alert).
+                    </>
+                  )}
+                </p>
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-rose-700">
+                  {emergencyAlert.audioStatus === "playing" ? (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Demo siren playing — click Dismiss Alert to silence immediately.</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {emergencyAlert.audioNotice ||
+                          "Siren audio could not play in this browser. The visual alert remains active."}
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <Button
+                variant="danger"
+                size="md"
+                icon={X}
+                onClick={handleDismissEmergency}
+                className="w-full sm:w-auto"
+              >
+                Dismiss Alert
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Recognition Mode Selector */}
       <Card noPadding>
         <div
@@ -721,39 +1049,148 @@ export default function RecognitionPage() {
           {/* Emergency Alert Status */}
           <Card
             title="Emergency Alert Status"
-            subtitle="Monitors for urgent ISL help/emergency signs once a dedicated model is trained"
+            subtitle={
+              backendStatus.modes?.word?.ready_for_inference
+                ? "Auto-detects HELP / DOCTOR in Common Words mode (with manual demo fallback)"
+                : "Manual alert fallback — train isl_word_model.joblib to enable automatic HELP / DOCTOR detection"
+            }
             icon={ShieldAlert}
             action={
-              <Badge variant="neutral" dot>
-                Standby
+              <Badge variant={emergencyAlert ? "danger" : "neutral"} dot>
+                {emergencyAlert
+                  ? emergencyAlert.source === "auto"
+                    ? `Alert: ${emergencyAlert.detectedLabel}`
+                    : "Demo Alert Active"
+                  : backendStatus.modes?.word?.ready_for_inference
+                    ? activeMode === "word" && webcam.status === "active"
+                      ? "Monitoring"
+                      : "Word Model Ready"
+                    : "Standby"}
               </Badge>
             }
           >
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
+            <div
+              className={`rounded-xl border p-4 transition-colors ${
+                emergencyAlert
+                  ? "border-rose-300 bg-rose-50/80"
+                  : "border-slate-200/80 bg-slate-50/70"
+              }`}
+            >
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-200/70 text-slate-600">
-                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    emergencyAlert
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-slate-200/70 text-slate-600"
+                  }`}
+                >
+                  {emergencyAlert ? (
+                    <BellRing className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                  )}
                 </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-800">
-                    Alert monitoring inactive
+                <div className="min-w-0">
+                  <p
+                    className={`text-sm font-semibold ${
+                      emergencyAlert ? "text-rose-900" : "text-slate-800"
+                    }`}
+                  >
+                    {emergencyAlert
+                      ? emergencyAlert.source === "auto"
+                        ? `Emergency sign detected: ${emergencyAlert.detectedLabel}`
+                        : "Demo emergency alert active"
+                      : backendStatus.modes?.word?.ready_for_inference
+                        ? "Automatic HELP / DOCTOR detection ready"
+                        : "Automatic monitoring not active"}
                   </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    The loaded model recognizes ISL alphabets (A–Z) only.
-                    Emergency word/phrase sign detection is not implemented yet.
+                  <p
+                    className={`mt-1 text-xs leading-relaxed ${
+                      emergencyAlert ? "text-rose-800" : "text-slate-500"
+                    }`}
+                  >
+                    {emergencyAlert
+                      ? emergencyAlert.source === "auto"
+                        ? `Auto-triggered at ${emergencyAlert.triggeredAt}. OTHER signs never trigger alerts.`
+                        : `Manually triggered at ${emergencyAlert.triggeredAt}. This is a demo fallback — no emergency sign was detected by the model.`
+                      : backendStatus.modes?.word?.ready_for_inference
+                        ? "Switch to Common Words mode and enable your camera to monitor for HELP or DOCTOR. OTHER signs do not trigger alerts."
+                        : "No trained emergency-word model (isl_word_model.joblib) is loaded yet. Live recognition currently supports alphabets (A–Z) and numbers (0–9). Use the fallback button below to demo the alert manually."}
                   </p>
                 </div>
+              </div>
+
+              {emergencyAlert?.audioNotice && (
+                <p className="mt-3 rounded-lg border border-amber-200/80 bg-amber-50/90 px-3 py-2 text-xs text-amber-800">
+                  {emergencyAlert.audioNotice}
+                </p>
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  variant={emergencyAlert ? "secondary" : "danger"}
+                  size="sm"
+                  icon={BellRing}
+                  disabled={Boolean(emergencyAlert)}
+                  onClick={handleTriggerDemoEmergency}
+                >
+                  {emergencyAlert
+                    ? "Demo Alert Active"
+                    : "Trigger Demo Emergency"}
+                </Button>
+                {emergencyAlert && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    icon={X}
+                    onClick={handleDismissEmergency}
+                  >
+                    Dismiss Alert
+                  </Button>
+                )}
               </div>
             </div>
 
             <div className="mt-4 border-t border-slate-100 pt-3">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-medium text-slate-600">Recent alerts</span>
-                <span>0 events</span>
+                <span className="font-medium text-slate-600">
+                  Recent demo events
+                </span>
+                <span>
+                  {emergencyEvents.length}{" "}
+                  {emergencyEvents.length === 1 ? "event" : "events"}
+                </span>
               </div>
-              <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
-                No emergency alerts recorded in this session.
-              </p>
+              {emergencyEvents.length === 0 ? (
+                <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+                  No emergency alerts triggered in this session.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-1.5">
+                  {emergencyEvents.map((event) => (
+                    <li
+                      key={event.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                    >
+                      <span className="min-w-0 truncate text-slate-700">
+                        {event.label}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <Badge
+                          variant={
+                            event.status === "active" ? "danger" : "neutral"
+                          }
+                        >
+                          {event.status === "active" ? "Active" : "Dismissed"}
+                        </Badge>
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          {event.timestamp}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </Card>
 

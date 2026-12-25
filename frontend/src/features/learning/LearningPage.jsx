@@ -54,9 +54,9 @@ const LEARNING_CATEGORIES = [
   {
     id: "number",
     label: "Numbers (0–9)",
-    description: "Reference-based practice using official ISLRTC charts",
+    description: "Webcam practice with automatic 0–9 sign recognition",
     icon: Hash,
-    supportsAutoRecognition: false,
+    supportsAutoRecognition: true,
     mediaType: "image",
   },
   {
@@ -93,7 +93,7 @@ export default function LearningPage() {
     word: new Set(),
   });
 
-  // Alphabet-only live practice state
+  // Live practice state (used separately for Alphabets and Numbers)
   const [isPracticing, setIsPracticing] = useState(false);
   const [backendStatus, setBackendStatus] = useState({
     loading: true,
@@ -122,6 +122,7 @@ export default function LearningPage() {
   );
   const advanceTimerRef = useRef(null);
   const completedInRunRef = useRef(false);
+  const prevCategoryRef = useRef(activeCategory);
 
   const clearAdvanceTimer = useCallback(() => {
     if (advanceTimerRef.current !== null) {
@@ -171,41 +172,65 @@ export default function LearningPage() {
     }
   }, []);
 
-  const loadBackendStatus = useCallback(async (signal) => {
-    setBackendStatus((prev) => ({ ...prev, loading: true, error: null }));
-    try {
-      const data = await fetchRecognitionStatus(signal);
-      setBackendStatus({
-        loading: false,
-        ready: Boolean(data?.ready_for_inference),
-        threshold:
-          typeof data?.model?.confidence_threshold === "number"
-            ? data.model.confidence_threshold
-            : null,
-        error: null,
-        detail: data,
-      });
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      setBackendStatus({
-        loading: false,
-        ready: false,
-        threshold: null,
-        error: err.message || "Unable to reach /api/recognition/status.",
-        detail: null,
-      });
-    }
-  }, []);
+  const loadBackendStatus = useCallback(
+    async (modeOrSignal, maybeSignal) => {
+      const targetMode =
+        typeof modeOrSignal === "string"
+          ? modeOrSignal
+          : activeCategory === "number"
+            ? "number"
+            : "alphabet";
+      const signal =
+        typeof modeOrSignal === "string" ? maybeSignal : modeOrSignal;
+
+      setBackendStatus((prev) => ({ ...prev, loading: true, error: null }));
+      try {
+        const data =
+          targetMode === "number"
+            ? await fetchRecognitionStatus("number", signal)
+            : await fetchRecognitionStatus(signal);
+        setBackendStatus({
+          loading: false,
+          ready: Boolean(data?.ready_for_inference),
+          threshold:
+            typeof data?.model?.confidence_threshold === "number"
+              ? data.model.confidence_threshold
+              : null,
+          error: null,
+          detail: data,
+        });
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setBackendStatus({
+          loading: false,
+          ready: false,
+          threshold: null,
+          error: err.message || "Unable to reach /api/recognition/status.",
+          detail: null,
+        });
+      }
+    },
+    [activeCategory]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     loadAllLessons(controller.signal);
-    loadBackendStatus(controller.signal);
     return () => {
       controller.abort();
       clearAdvanceTimer();
     };
-  }, [loadAllLessons, loadBackendStatus, clearAdvanceTimer]);
+  }, [loadAllLessons, clearAdvanceTimer]);
+
+  // Check recognition readiness for the active auto-recognition category
+  useEffect(() => {
+    if (activeCategory !== "alphabet" && activeCategory !== "number") {
+      return undefined;
+    }
+    const controller = new AbortController();
+    loadBackendStatus(activeCategory, controller.signal);
+    return () => controller.abort();
+  }, [activeCategory, loadBackendStatus]);
 
   const currentMeta =
     LEARNING_CATEGORIES.find((c) => c.id === activeCategory) ||
@@ -222,16 +247,26 @@ export default function LearningPage() {
     ? completedSet.has(currentLesson.id)
     : false;
 
-  // Stop webcam & practice whenever switching away from Alphabets
+  // Stop webcam & practice whenever switching categories
   useEffect(() => {
-    resetAttemptState();
-    if (activeCategory !== "alphabet") {
+    const categoryChanged = prevCategoryRef.current !== activeCategory;
+    prevCategoryRef.current = activeCategory;
+    if (categoryChanged) {
+      resetAttemptState();
+      setIsPracticing(false);
+      if (webcam.status !== "idle") {
+        webcam.stop();
+      }
+      return;
+    }
+    if (!currentMeta.supportsAutoRecognition) {
+      resetAttemptState();
       setIsPracticing(false);
       if (webcam.status !== "idle") {
         webcam.stop();
       }
     }
-  }, [activeCategory, resetAttemptState, webcam.status, webcam.stop]);
+  }, [activeCategory, currentMeta.supportsAutoRecognition, resetAttemptState, webcam.status, webcam.stop]);
 
   // Reset attempt state when moving between lessons inside the active category
   useEffect(() => {
@@ -246,10 +281,10 @@ export default function LearningPage() {
     }
   }, [webcam.status, resetAttemptState]);
 
-  // Sequential live frame inference ONLY for Alphabets category
+  // Sequential live frame inference for Alphabets (default API) and Numbers (mode="number")
   useEffect(() => {
     if (
-      activeCategory !== "alphabet" ||
+      !currentMeta.supportsAutoRecognition ||
       !isPracticing ||
       webcam.status !== "active" ||
       !backendStatus.ready ||
@@ -280,7 +315,10 @@ export default function LearningPage() {
       setIsSendingFrame(true);
 
       try {
-        const result = await recognizeFrameBlob(blob, activeController.signal);
+        const result =
+          activeCategory === "number"
+            ? await recognizeFrameBlob(blob, "number", activeController.signal)
+            : await recognizeFrameBlob(blob, activeController.signal);
         if (cancelled || completedInRunRef.current) return;
         setInferenceError(null);
         setLatestResult(result);
@@ -314,6 +352,7 @@ export default function LearningPage() {
     };
   }, [
     activeCategory,
+    currentMeta.supportsAutoRecognition,
     isPracticing,
     webcam.status,
     webcam.captureFrameBlob,
@@ -322,31 +361,70 @@ export default function LearningPage() {
   ]);
 
   const feedback = useMemo(() => {
-    if (activeCategory !== "alphabet") return null;
+    if (!currentMeta.supportsAutoRecognition) return null;
+    const isNumber = activeCategory === "number";
+    const noun = isNumber ? "number" : "letter";
+    const Noun = isNumber ? "Number" : "Letter";
+
     if (!currentLesson || !isPracticing) {
       return {
         type: LEARNING_FEEDBACK.IDLE,
         title: "Ready to practice",
         message: currentLesson
-          ? `Click Start Practice to enable your webcam and sign letter '${currentLesson.letter}'.`
-          : "Loading A–Z lesson catalog.",
+          ? `Click Start Practice to enable your webcam and sign ${noun} '${currentLesson.letter}'.`
+          : isNumber
+            ? "Loading 0–9 lesson catalog."
+            : "Loading A–Z lesson catalog.",
         detectedLetter: null,
         confidence: null,
         shouldMarkMastered: false,
       };
     }
-    return evaluateLessonAttempt({
+
+    const raw = evaluateLessonAttempt({
       targetLetter: currentLesson.letter,
       latestResult,
       smoothed,
       inferenceError,
     });
-  }, [activeCategory, currentLesson, isPracticing, latestResult, smoothed, inferenceError]);
 
-  // Mark alphabet lesson mastered ONLY on a stable, confident correct prediction
+    if (!isNumber) {
+      return raw;
+    }
+
+    if (raw.type === LEARNING_FEEDBACK.CORRECT) {
+      return {
+        ...raw,
+        title: `Correct sign — ${Noun} ${currentLesson.letter}!`,
+      };
+    }
+    if (raw.type === LEARNING_FEEDBACK.INCORRECT) {
+      return {
+        ...raw,
+        title: `Detected '${raw.detectedLetter}' instead of '${currentLesson.letter}' — try again`,
+      };
+    }
+    if (raw.type === LEARNING_FEEDBACK.WAITING) {
+      return {
+        ...raw,
+        message: raw.message.replaceAll("letter '", "number '"),
+      };
+    }
+    return raw;
+  }, [
+    activeCategory,
+    currentMeta.supportsAutoRecognition,
+    currentLesson,
+    isPracticing,
+    latestResult,
+    smoothed,
+    inferenceError,
+  ]);
+
+  // Mark lesson mastered ONLY on a stable, confident correct prediction
   useEffect(() => {
     if (
-      activeCategory !== "alphabet" ||
+      !currentMeta.supportsAutoRecognition ||
       !currentLesson ||
       !isPracticing ||
       !feedback?.shouldMarkMastered ||
@@ -355,29 +433,40 @@ export default function LearningPage() {
       return;
     }
 
+    const categoryKey = activeCategory;
     completedInRunRef.current = true;
     setCompletedByCategory((prev) => {
-      const nextSet = new Set(prev.alphabet);
+      const nextSet = new Set(prev[categoryKey]);
       nextSet.add(currentLesson.id);
-      return { ...prev, alphabet: nextSet };
+      return { ...prev, [categoryKey]: nextSet };
     });
 
     if (currentIndex < totalLessons - 1) {
       advanceTimerRef.current = window.setTimeout(() => {
         setIndexByCategory((prev) => ({
           ...prev,
-          alphabet:
-            prev.alphabet < totalLessons - 1 ? prev.alphabet + 1 : prev.alphabet,
+          [categoryKey]:
+            prev[categoryKey] < totalLessons - 1
+              ? prev[categoryKey] + 1
+              : prev[categoryKey],
         }));
+      }, AUTO_ADVANCE_DELAY_MS);
+    } else if (categoryKey === "number") {
+      // Stop the webcam cleanly once the final number lesson completes
+      advanceTimerRef.current = window.setTimeout(() => {
+        setIsPracticing(false);
+        webcam.stop();
       }, AUTO_ADVANCE_DELAY_MS);
     }
   }, [
     activeCategory,
+    currentMeta.supportsAutoRecognition,
     currentLesson,
     isPracticing,
     feedback?.shouldMarkMastered,
     currentIndex,
     totalLessons,
+    webcam.stop,
   ]);
 
   const handleStartPractice = async () => {
@@ -509,10 +598,10 @@ export default function LearningPage() {
         title={currentMeta.label}
         subtitle={
           currentMeta.supportsAutoRecognition
-            ? "Live webcam verification via the ISL alphabet recognition API"
-            : activeCategory === "number"
-              ? "Self-paced chart practice with manual completion — live number recognition is available on the Recognition page"
-              : "Self-paced video practice with manual completion — automatic word recognition is not available yet"
+            ? activeCategory === "number"
+              ? "Live webcam verification via the ISL number recognition API"
+              : "Live webcam verification via the ISL alphabet recognition API"
+            : "Self-paced video practice with manual completion — automatic word recognition is not available yet"
         }
         icon={currentMeta.icon}
         action={
@@ -718,7 +807,11 @@ export default function LearningPage() {
             <>
               <Card
                 title="Webcam Practice Area"
-                subtitle="Sign the target letter to advance automatically once confidently recognized"
+                subtitle={
+                  activeCategory === "number"
+                    ? "Sign the target number to advance automatically once confidently recognized"
+                    : "Sign the target letter to advance automatically once confidently recognized"
+                }
                 icon={Camera}
                 action={
                   <Badge
@@ -764,7 +857,11 @@ export default function LearningPage() {
                         message={
                           backendStatus.detail?.model?.message ||
                           backendStatus.detail?.detector?.message ||
-                          "Ensure hand_landmarker.task and isl_alphabet_model.joblib exist in backend/data/models/."
+                          `Ensure hand_landmarker.task and ${
+                            activeCategory === "number"
+                              ? "isl_number_model.joblib"
+                              : "isl_alphabet_model.joblib"
+                          } exist in backend/data/models/.`
                         }
                         onRetry={() => loadBackendStatus()}
                         retryLabel="Recheck"
@@ -777,7 +874,11 @@ export default function LearningPage() {
                   webcam={webcam}
                   title="ISL practice webcam feed"
                   idleTitle="Practice camera is off"
-                  idleDescription="Click Start Practice to open your webcam and practice the current ISL letter."
+                  idleDescription={
+                    activeCategory === "number"
+                      ? "Click Start Practice to open your webcam and practice the current ISL number."
+                      : "Click Start Practice to open your webcam and practice the current ISL letter."
+                  }
                   activeStatusLabel={
                     isPracticing && backendStatus.ready
                       ? `Target: ${currentLesson?.letter || "—"}`
@@ -807,7 +908,11 @@ export default function LearningPage() {
 
               <Card
                 title="Practice Feedback"
-                subtitle="Live evaluation against the current target letter"
+                subtitle={
+                  activeCategory === "number"
+                    ? "Live evaluation against the current target number"
+                    : "Live evaluation against the current target letter"
+                }
                 icon={HelpCircle}
                 action={
                   <Badge

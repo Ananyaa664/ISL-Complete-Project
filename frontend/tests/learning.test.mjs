@@ -88,3 +88,29 @@ test("evaluateLessonAttempt requires stable confident match to mark mastered", (
   assert.equal(correct.type, LEARNING_FEEDBACK.CORRECT);
   assert.equal(correct.shouldMarkMastered, true);
 });
+
+test("evaluateLessonAttempt compares numeric lesson targets (0-9) accurately", () => {
+  const wrong = evaluateLessonAttempt({
+    targetLetter: "8",
+    latestResult: { status: "recognized", prediction: "3", confidence: 0.85 },
+    smoothed: { isStable: true, label: "3", confidence: 0.85 },
+  });
+  assert.equal(wrong.type, LEARNING_FEEDBACK.INCORRECT);
+  assert.equal(wrong.shouldMarkMastered, false);
+
+  const unstable = evaluateLessonAttempt({
+    targetLetter: "8",
+    latestResult: { status: "recognized", prediction: "8", confidence: 0.92 },
+    smoothed: { isStable: false, label: null, confidence: null },
+  });
+  assert.equal(unstable.type, LEARNING_FEEDBACK.WAITING);
+  assert.equal(unstable.shouldMarkMastered, false);
+
+  const correct = evaluateLessonAttempt({
+    targetLetter: "8",
+    latestResult: { status: "recognized", prediction: "8", confidence: 0.94 },
+    smoothed: { isStable: true, label: "8", confidence: 0.92 },
+  });
+  assert.equal(correct.type, LEARNING_FEEDBACK.CORRECT);
+  assert.equal(correct.shouldMarkMastered, true);
+});

@@ -514,7 +514,7 @@ export default function RecognitionPage() {
                     <p className="text-xs text-slate-500">
                       Live recognition is paused. Resume to detect signs.
                     </p>
-                  ) : latestResult?.status === "no_hand_detected" ? (
+                    ) : latestResult?.status === "no_hand_detected" ? (
                     <>
                       <p className="text-sm font-semibold text-amber-700">
                         No hand detected

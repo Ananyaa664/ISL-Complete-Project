@@ -3,7 +3,31 @@ import test from "node:test";
 import {
   LEARNING_FEEDBACK,
   evaluateLessonAttempt,
+  filterPlayableLessons,
 } from "../src/utils/learningProgress.js";
+
+test("filterPlayableLessons keeps only words with available video assets", () => {
+  const entries = [
+    { id: "alphabet-a", category: "alphabet", letter: "A", image_available: true, image_url: "/api/dictionary/media/alphabets/A.png" },
+    { id: "number-0", category: "number", letter: "0", image_available: true, image_url: "/api/dictionary/media/numbers/0.png" },
+    { id: "word-hello", category: "word", name: "Hello", video_available: true, video_url: "/api/dictionary/media/videos/hello.mp4" },
+    { id: "word-no", category: "word", name: "No", video_available: false, video_url: null },
+    { id: "word-please", category: "word", name: "Please", video_available: false, video_url: null },
+    { id: "word-school", category: "word", name: "School", video_available: false, video_url: null },
+  ];
+
+  const alphas = filterPlayableLessons("alphabet", entries);
+  assert.equal(alphas.length, 1);
+  assert.equal(alphas[0].id, "alphabet-a");
+
+  const nums = filterPlayableLessons("number", entries);
+  assert.equal(nums.length, 1);
+  assert.equal(nums[0].id, "number-0");
+
+  const words = filterPlayableLessons("word", entries);
+  assert.equal(words.length, 1);
+  assert.equal(words[0].id, "word-hello");
+});
 
 test("evaluateLessonAttempt handles no_hand, low_confidence, and errors without mastering", () => {
   const noHand = evaluateLessonAttempt({

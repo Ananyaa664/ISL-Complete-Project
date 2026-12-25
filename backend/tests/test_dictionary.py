@@ -55,28 +55,27 @@ def test_shared_catalog_has_15_common_words_with_honest_media_flags():
     assert len(WORD_SIGN_DEFINITIONS) == 15
     entries = {e["name"]: e for e in list_all_signs() if e["category"] == "word"}
 
-    expected_with_video = {
+    bridgeconn_words = {
         "Hello", "Goodbye", "Thank you", "Yes", "Sorry", "Help",
         "Doctor", "Water", "Food", "Mother", "Father", "Friend",
     }
-    expected_missing = {"No", "Please", "School"}
+    cislr_words = {"No", "Please"}
+    include_words = {"School"}
 
-    assert set(entries.keys()) == expected_with_video | expected_missing
-    for name in expected_with_video:
+    assert set(entries.keys()) == bridgeconn_words | cislr_words | include_words
+    for name in bridgeconn_words | cislr_words | include_words:
         item = entries[name]
         assert item["verified"] is True
         assert item["video_available"] is True
         assert item["video_url"].startswith("/api/dictionary/media/videos/")
         assert (SIGN_VIDEOS_DIR / item["video_url"].split("/")[-1]).is_file()
-        assert "Bridge Connectivity" in item["source"]
 
-    for name in expected_missing:
-        item = entries[name]
-        assert item["verified"] is False
-        assert item["video_available"] is False
-        assert item["video_url"] is None
-        assert item["image_available"] is False
-        assert item["image_url"] is None
+    for name in bridgeconn_words:
+        assert "Bridge Connectivity" in entries[name]["source"]
+    for name in cislr_words:
+        assert "CISLR" in entries[name]["source"]
+    for name in include_words:
+        assert "INCLUDE" in entries[name]["source"]
 
 
 def test_missing_image_honestly_reported_as_unavailable(tmp_path: Path):

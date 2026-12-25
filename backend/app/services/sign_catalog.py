@@ -31,6 +31,18 @@ BRIDGECONN_SOURCE = (
     "(bridgeconn/sign-dictionary-isl, CC BY-SA 4.0)"
 )
 
+CISLR_SOURCE = (
+    "Exploration-Lab — CISLR (Corpus for Indian Sign Language Recognition, "
+    "https://huggingface.co/datasets/Exploration-Lab/CISLR, AFL-3.0; "
+    "resized H.264 MP4 via Angirekula/isl-isolated-40words)"
+)
+
+INCLUDE_SOURCE = (
+    "AI4Bharat — INCLUDE: A Large Scale Dataset for Indian Sign Language Recognition "
+    "(https://zenodo.org/records/4010759, CC-BY-4.0; "
+    "resized H.264 MP4 via Angirekula/isl-isolated-40words)"
+)
+
 
 @dataclass(frozen=True)
 class SignDefinition:
@@ -540,8 +552,9 @@ NUMBER_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
     ),
 )
 
-# Common words: 12 verified videos from bridgeconn/sign-dictionary-isl (CC BY-SA 4.0);
-# 3 entries (No, Please, School) are intentionally marked pending with no media.
+# Common words: 12 verified videos from bridgeconn/sign-dictionary-isl (CC BY-SA 4.0),
+# 2 verified videos from Exploration-Lab/CISLR (AFL-3.0), and
+# 1 verified video from AI4Bharat/INCLUDE (CC-BY-4.0).
 WORD_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
     SignDefinition(
         id="word-hello",
@@ -601,11 +614,15 @@ WORD_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
         title="No",
         category="word",
         letter="N",
-        handedness="unspecified",
+        handedness="one-handed",
         meaning="Negative response ('no') in Indian Sign Language (ISL).",
-        description="Verified reference media is not yet available in this project.",
-        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
-        verified=False,
+        description=(
+            "Reference video demonstration (gloss: 'no', clip CXEDTo1PXCg) "
+            "from Exploration-Lab/CISLR (AFL-3.0)."
+        ),
+        video_filename="no.mp4",
+        source=CISLR_SOURCE,
+        verified=True,
     ),
     SignDefinition(
         id="word-sorry",
@@ -626,11 +643,15 @@ WORD_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
         title="Please",
         category="word",
         letter="P",
-        handedness="unspecified",
+        handedness="one-handed",
         meaning="Polite request ('please') in Indian Sign Language (ISL).",
-        description="Verified reference media is not yet available in this project.",
-        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
-        verified=False,
+        description=(
+            "Reference video demonstration (gloss: 'please', clip iGDJKo1-w5k) "
+            "from Exploration-Lab/CISLR (AFL-3.0)."
+        ),
+        video_filename="please.mp4",
+        source=CISLR_SOURCE,
+        verified=True,
     ),
     SignDefinition(
         id="word-help",
@@ -729,11 +750,15 @@ WORD_SIGN_DEFINITIONS: tuple[SignDefinition, ...] = (
         title="School",
         category="word",
         letter="S",
-        handedness="unspecified",
+        handedness="two-handed",
         meaning="Educational institution ('school') in Indian Sign Language (ISL).",
-        description="Verified reference media is not yet available in this project.",
-        source="Reference media pending — no verified CC/public-domain ISL clip added yet.",
-        verified=False,
+        description=(
+            "Reference video demonstration (gloss: 'school', clip MVI_3290) "
+            "from AI4Bharat/INCLUDE (CC-BY-4.0)."
+        ),
+        video_filename="school.mp4",
+        source=INCLUDE_SOURCE,
+        verified=True,
     ),
 )
 

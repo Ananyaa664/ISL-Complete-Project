@@ -38,11 +38,13 @@ class ISLRecognitionPipeline:
         predictor: ISLAlphabetPredictor,
         max_image_bytes: int = 5 * 1024 * 1024,
         max_dimension: int = 1280,
+        sequence_length: int | None = None,
     ) -> None:
         self.hand_detector = hand_detector
         self.predictor = predictor
         self.max_image_bytes = int(max_image_bytes)
         self.max_dimension = int(max_dimension)
+        self.sequence_length = int(sequence_length) if sequence_length is not None else None
 
     def get_status(self) -> dict[str, Any]:
         """Return honest readiness status for every stage of the pipeline."""
@@ -50,14 +52,17 @@ class ISLRecognitionPipeline:
         model_status = self.predictor.get_status()
 
         ready = bool(detector_status.get("ready") and model_status.get("loaded"))
-        return {
+        payload = {
             "ready_for_inference": ready,
-            "feature_size": TOTAL_FEATURE_SIZE,
+            "feature_size": model_status.get("feature_size", TOTAL_FEATURE_SIZE),
             "max_image_bytes": self.max_image_bytes,
             "max_dimension": self.max_dimension,
             "detector": detector_status,
             "model": model_status,
         }
+        if self.sequence_length is not None:
+            payload["sequence_length"] = self.sequence_length
+        return payload
 
     def recognize_base64(self, encoded_image: str) -> RecognitionResponse:
         """Run the pipeline on a base64-encoded image string (or data URL)."""

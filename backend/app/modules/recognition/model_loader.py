@@ -49,7 +49,7 @@ class PredictionResult:
 
 
 class ISLAlphabetPredictor:
-    """Loads and executes a trained scikit-learn ISL alphabet model bundle."""
+    """Loads and executes a trained scikit-learn ISL model bundle."""
 
     def __init__(
         self,
@@ -57,13 +57,16 @@ class ISLAlphabetPredictor:
         *,
         confidence_threshold: float = 0.70,
         top_k: int = 3,
+        expected_feature_size: int | None = TOTAL_FEATURE_SIZE,
     ) -> None:
         self.model_path = Path(model_path)
         self.confidence_threshold = float(confidence_threshold)
         self.top_k = max(1, int(top_k))
+        self.expected_feature_size = expected_feature_size
 
         self._model: Any = None
         self._labels: tuple[str, ...] = ()
+        self._feature_size: int | None = expected_feature_size
         self._metadata: dict[str, Any] = {}
         self._loaded: bool = False
         self._error_reason: str | None = None
@@ -111,11 +114,11 @@ class ISLAlphabetPredictor:
         labels = bundle["labels"]
         feature_size = bundle["feature_size"]
 
-        if feature_size != TOTAL_FEATURE_SIZE:
+        if self.expected_feature_size is not None and feature_size != self.expected_feature_size:
             self._error_reason = "feature_size_mismatch"
             self._error_message = (
                 f"Model expects feature_size={feature_size}, "
-                f"but pipeline produces {TOTAL_FEATURE_SIZE}."
+                f"but pipeline produces {self.expected_feature_size}."
             )
             return False
 
@@ -134,6 +137,7 @@ class ISLAlphabetPredictor:
 
         self._model = estimator
         self._labels = tuple(str(label) for label in labels)
+        self._feature_size = int(feature_size)
         self._metadata = (
             dict(bundle["metadata"]) if isinstance(bundle.get("metadata"), dict) else {}
         )
@@ -150,23 +154,26 @@ class ISLAlphabetPredictor:
             "message": self._error_message,
             "num_classes": len(self._labels),
             "labels": list(self._labels),
-            "feature_size": TOTAL_FEATURE_SIZE,
+            "feature_size": self._feature_size if self._feature_size is not None else TOTAL_FEATURE_SIZE,
             "confidence_threshold": self.confidence_threshold,
             "metadata": self._metadata,
         }
 
     def predict(self, feature_vector: np.ndarray) -> PredictionResult:
-        """Predict ISL alphabet class and genuine probability confidence."""
+        """Predict ISL class and genuine probability confidence."""
         if not self._loaded or self._model is None:
             raise ModelNotLoadedError(
                 self._error_message or "Trained ISL model is not loaded.",
                 reason=self._error_reason or "model_not_found",
             )
 
+        expected_size = (
+            self._feature_size if self._feature_size is not None else TOTAL_FEATURE_SIZE
+        )
         features = np.asarray(feature_vector, dtype=np.float32)
-        if features.shape != (TOTAL_FEATURE_SIZE,):
+        if features.shape != (expected_size,):
             raise ValueError(
-                f"Expected feature vector of shape ({TOTAL_FEATURE_SIZE},), "
+                f"Expected feature vector of shape ({expected_size},), "
                 f"received {features.shape}."
             )
         if not np.all(np.isfinite(features)):

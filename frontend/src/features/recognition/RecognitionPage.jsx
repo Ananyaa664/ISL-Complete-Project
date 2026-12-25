@@ -34,6 +34,12 @@ const CAPTURE_INTERVAL_MS = 450;
 const SMOOTH_WINDOW_SIZE = 5;
 const SMOOTH_MIN_VOTES = 3;
 
+const RECOGNITION_MODES = [
+  { id: "alphabet", label: "Alphabets (A–Z)", noun: "alphabet" },
+  { id: "number", label: "Numbers (0–9)", noun: "number" },
+  { id: "word", label: "Common Words", noun: "word" },
+];
+
 function formatPercent(value) {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return `${(value * 100).toFixed(1)}%`;
@@ -41,8 +47,9 @@ function formatPercent(value) {
 
 export default function RecognitionPage() {
   const webcam = useWebcam();
+  const [activeMode, setActiveMode] = useState("alphabet");
 
-  // Backend readiness state from GET /api/recognition/status
+  // Backend readiness state from GET /api/recognition/status?mode=...
   const [backendStatus, setBackendStatus] = useState({
     loading: true,
     ready: false,
@@ -53,6 +60,7 @@ export default function RecognitionPage() {
     modelLoaded: false,
     error: null,
     detail: null,
+    modes: {},
   });
 
   // Live inference loop state
@@ -92,45 +100,68 @@ export default function RecognitionPage() {
   const speechSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
 
-  const loadBackendStatus = useCallback(async (signal) => {
-    setBackendStatus((prev) => ({ ...prev, loading: true, error: null }));
-    try {
-      const data = await fetchRecognitionStatus(signal);
-      setBackendStatus({
-        loading: false,
-        ready: Boolean(data?.ready_for_inference),
-        threshold:
-          typeof data?.model?.confidence_threshold === "number"
-            ? data.model.confidence_threshold
-            : null,
-        numClasses: Number(data?.model?.num_classes || 0),
-        featureSize: data?.feature_size ?? null,
-        detectorReady: Boolean(data?.detector?.ready),
-        modelLoaded: Boolean(data?.model?.loaded),
-        error: null,
-        detail: data,
-      });
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      setBackendStatus({
-        loading: false,
-        ready: false,
-        threshold: null,
-        numClasses: 0,
-        featureSize: null,
-        detectorReady: false,
-        modelLoaded: false,
-        error: err.message || "Unable to reach /api/recognition/status.",
-        detail: null,
-      });
-    }
-  }, []);
+  const loadBackendStatus = useCallback(
+    async (modeToCheck, signal) => {
+      const targetMode = modeToCheck || activeMode;
+      setBackendStatus((prev) => ({ ...prev, loading: true, error: null }));
+      try {
+        const data = await fetchRecognitionStatus(targetMode, signal);
+        setBackendStatus({
+          loading: false,
+          ready: Boolean(data?.ready_for_inference),
+          threshold:
+            typeof data?.model?.confidence_threshold === "number"
+              ? data.model.confidence_threshold
+              : null,
+          numClasses: Number(data?.model?.num_classes || 0),
+          featureSize: data?.feature_size ?? null,
+          detectorReady: Boolean(data?.detector?.ready),
+          modelLoaded: Boolean(data?.model?.loaded),
+          error: null,
+          detail: data,
+          modes: data?.modes || {},
+        });
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setBackendStatus({
+          loading: false,
+          ready: false,
+          threshold: null,
+          numClasses: 0,
+          featureSize: null,
+          detectorReady: false,
+          modelLoaded: false,
+          error: err.message || "Unable to reach /api/recognition/status.",
+          detail: null,
+          modes: {},
+        });
+      }
+    },
+    [activeMode]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
-    loadBackendStatus(controller.signal);
+    loadBackendStatus(activeMode, controller.signal);
     return () => controller.abort();
-  }, [loadBackendStatus]);
+  }, [activeMode, loadBackendStatus]);
+
+  // Clear stale predictions immediately when switching recognition modes
+  useEffect(() => {
+    smootherRef.current.reset();
+    setLatestResult(null);
+    setInferenceError(null);
+    setIsSendingFrame(false);
+    lastSpokenRef.current = null;
+    setSmoothed({
+      label: null,
+      confidence: null,
+      votes: 0,
+      windowSize: SMOOTH_WINDOW_SIZE,
+      samplesInWindow: 0,
+      isStable: false,
+    });
+  }, [activeMode]);
 
   // Clear live predictions cleanly when camera stops or recognition pauses
   useEffect(() => {
@@ -185,7 +216,11 @@ export default function RecognitionPage() {
       setIsSendingFrame(true);
 
       try {
-        const result = await recognizeFrameBlob(blob, activeController.signal);
+        const result = await recognizeFrameBlob(
+          blob,
+          activeMode,
+          activeController.signal
+        );
         if (cancelled) return;
         setInferenceError(null);
         setLatestResult(result);
@@ -220,6 +255,7 @@ export default function RecognitionPage() {
     webcam.captureFrameBlob,
     isRecognizing,
     backendStatus.ready,
+    activeMode,
   ]);
 
   const speakText = useCallback(
@@ -369,6 +405,53 @@ export default function RecognitionPage() {
 
   return (
     <div className="space-y-6">
+      {/* Recognition Mode Selector */}
+      <Card noPadding>
+        <div
+          role="tablist"
+          aria-label="ISL recognition mode"
+          className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+        >
+          {RECOGNITION_MODES.map((m) => {
+            const isSelected = activeMode === m.id;
+            const modeReady = Boolean(
+              backendStatus.modes?.[m.id]?.ready_for_inference
+            );
+            return (
+              <button
+                key={m.id}
+                role="tab"
+                type="button"
+                aria-selected={isSelected}
+                onClick={() => setActiveMode(m.id)}
+                className={`flex items-center justify-between gap-2 px-5 py-3.5 text-left transition-all cursor-pointer ${
+                  isSelected
+                    ? "bg-gradient-to-r from-indigo-50/90 to-violet-50/60 text-indigo-900"
+                    : "bg-white text-slate-600 hover:bg-slate-50/80"
+                }`}
+              >
+                <span className="text-sm font-semibold">{m.label}</span>
+                <Badge
+                  variant={
+                    backendStatus.loading
+                      ? "neutral"
+                      : modeReady
+                        ? "success"
+                        : "warning"
+                  }
+                >
+                  {backendStatus.loading
+                    ? "Checking"
+                    : modeReady
+                      ? "Ready"
+                      : "No model"}
+                </Badge>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
       {/* Main responsive grid */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Live Webcam Column */}

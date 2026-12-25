@@ -104,6 +104,9 @@ def test_status_defaults_to_alphabet_and_includes_all_modes(client):
     assert data["modes"]["alphabet"]["ready_for_inference"] is False
     assert data["modes"]["number"]["ready_for_inference"] is False
     assert data["modes"]["word"]["ready_for_inference"] is False
+    assert "ISL alphabet model" in data["modes"]["alphabet"]["model"]["message"]
+    assert "ISL number model" in data["modes"]["number"]["model"]["message"]
+    assert "ISL word model" in data["modes"]["word"]["model"]["message"]
 
 
 def test_status_filters_by_mode_and_rejects_invalid_mode(client):

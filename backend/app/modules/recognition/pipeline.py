@@ -153,7 +153,7 @@ class ISLRecognitionPipeline:
                         "was_resized": frame.was_resized,
                     },
                     "message": model_status.get("message")
-                    or "Trained ISL alphabet model is not loaded yet.",
+                    or f"Trained ISL {getattr(self.predictor, 'mode_label', 'sign')} model is not loaded yet.",
                 },
             )
 
@@ -186,7 +186,7 @@ class ISLRecognitionPipeline:
                 f"{result.threshold:.0%} threshold). Hold the sign steady and retry."
             )
         else:
-            message = f"Recognized ISL alphabet '{result.prediction}'."
+            message = f"Recognized ISL {getattr(self.predictor, 'mode_label', 'sign')} '{result.prediction}'."
 
         return RecognitionResponse(
             http_status=200,

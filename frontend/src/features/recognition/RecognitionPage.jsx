@@ -53,9 +53,42 @@ function blobToDataUrl(blob) {
 }
 
 const RECOGNITION_MODES = [
-  { id: "alphabet", label: "Alphabets (A–Z)", noun: "alphabet" },
-  { id: "number", label: "Numbers (0–9)", noun: "number" },
-  { id: "word", label: "Common Words", noun: "word" },
+  {
+    id: "alphabet",
+    label: "Alphabets (A–Z)",
+    noun: "alphabet",
+    singular: "letter",
+    heading: "Recognised ISL Alphabet",
+    modelFile: "isl_alphabet_model.joblib",
+    endpoint: "POST /api/recognition/predict",
+    bufferPlaceholder: "Spelled text buffer empty",
+    appendTooltip: "Append stabilized letter to spelled text",
+    autoSpeakHint: "Speak each new stabilized letter automatically",
+  },
+  {
+    id: "number",
+    label: "Numbers (0–9)",
+    noun: "number",
+    singular: "number",
+    heading: "Recognised ISL Number",
+    modelFile: "isl_number_model.joblib",
+    endpoint: "POST /api/recognition/predict",
+    bufferPlaceholder: "Entered digits buffer empty",
+    appendTooltip: "Append stabilized number to buffer",
+    autoSpeakHint: "Speak each new stabilized number automatically",
+  },
+  {
+    id: "word",
+    label: "Common Words",
+    noun: "word",
+    singular: "word",
+    heading: "Recognised ISL Word",
+    modelFile: "isl_word_model.joblib",
+    endpoint: "POST /api/recognition/predict-sequence",
+    bufferPlaceholder: "Captured words buffer empty",
+    appendTooltip: "Append stabilized word to buffer",
+    autoSpeakHint: "Speak each new stabilized word automatically",
+  },
 ];
 
 function formatPercent(value) {
@@ -66,6 +99,8 @@ function formatPercent(value) {
 export default function RecognitionPage() {
   const webcam = useWebcam();
   const [activeMode, setActiveMode] = useState("alphabet");
+  const currentMode =
+    RECOGNITION_MODES.find((m) => m.id === activeMode) || RECOGNITION_MODES[0];
 
   // Backend readiness state from GET /api/recognition/status?mode=...
   const [backendStatus, setBackendStatus] = useState({
@@ -506,7 +541,7 @@ export default function RecognitionPage() {
       }
       if (!text || !text.trim()) {
         setSpeechNotice(
-          "No recognized alphabet or text is available to read aloud yet."
+          `No recognized ${currentMode.singular} or text is available to read aloud yet.`
         );
         return;
       }
@@ -517,7 +552,7 @@ export default function RecognitionPage() {
       window.speechSynthesis.speak(utterance);
       setSpeechNotice(null);
     },
-    [speechRate, speechSupported]
+    [currentMode.singular, speechRate, speechSupported]
   );
 
   // Auto-speak only when a new genuine stabilized letter appears
@@ -641,7 +676,7 @@ export default function RecognitionPage() {
             ? `Low confidence (${formatPercent(latestResult.confidence)} < ${Math.round(
                 threshold * 100
               )}%). Hold the ISL sign steady and well-lit.`
-            : "Live ISL alphabet recognition active (unmirrored frame sent for accurate handedness).";
+            : `Live ISL ${currentMode.noun} recognition active (unmirrored frame sent for accurate handedness).`;
 
   return (
     <div className="space-y-6">
@@ -786,7 +821,7 @@ export default function RecognitionPage() {
         <div className="xl:col-span-7 flex flex-col gap-6">
           <Card
             title="Live Webcam Feed"
-            subtitle="Real-time ISL alphabet recognition powered by Flask + MediaPipe (supports 1 & 2 hands)"
+            subtitle={`Real-time ISL ${currentMode.noun} recognition powered by Flask + MediaPipe (supports 1 & 2 hands)`}
             icon={Camera}
             action={
               <div className="flex items-center gap-2">
@@ -837,7 +872,7 @@ export default function RecognitionPage() {
                     message={
                       backendStatus.detail?.model?.message ||
                       backendStatus.detail?.detector?.message ||
-                      "Ensure hand_landmarker.task and isl_alphabet_model.joblib exist in backend/data/models/."
+                      `Ensure hand_landmarker.task and ${currentMode.modelFile} exist in backend/data/models/.`
                     }
                     onRetry={() => loadBackendStatus()}
                     retryLabel="Recheck status"
@@ -856,7 +891,7 @@ export default function RecognitionPage() {
               }
               idleDescription={
                 backendStatus.ready
-                  ? `Click Enable Camera to begin live ISL alphabet recognition (${backendStatus.numClasses} classes, 1 & 2 hands). Display mirroring does not affect the frame sent to Flask.`
+                  ? `Click Enable Camera to begin live ISL ${currentMode.noun} recognition (${backendStatus.numClasses} classes, 1 & 2 hands). Display mirroring does not affect the frame sent to Flask.`
                   : "Enable your camera to verify framing and lighting. Recognition will start automatically once the Flask API reports ready."
               }
               activeStatusLabel={
@@ -875,7 +910,7 @@ export default function RecognitionPage() {
               }
               extraBadges={webcamExtraBadges}
               bottomNotice={webcamBottomNotice}
-              footerNote="Frames are sent only to your local Flask server (POST /api/recognition/predict)."
+              footerNote={`Frames are sent only to your local Flask server (${currentMode.endpoint}).`}
             />
 
             {inferenceError && webcam.status === "active" && (
@@ -892,7 +927,7 @@ export default function RecognitionPage() {
           {/* Recognized Sign & English Translation */}
           <Card
             title="Recognised Sign & Translation"
-            subtitle="Stabilized ISL alphabet output (majority of last 5 frames) and translation status"
+            subtitle={`Stabilized ISL ${currentMode.noun} output (majority of last 5 frames) and translation status`}
             icon={Languages}
             action={
               <Badge variant={smoothed.isStable ? "success" : "neutral"}>
@@ -906,7 +941,7 @@ export default function RecognitionPage() {
               <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Recognised ISL Alphabet
+                    {currentMode.heading}
                   </p>
                   {handsDetected !== null && (
                     <Badge variant={handsDetected === 0 ? "warning" : "neutral"}>
@@ -919,7 +954,7 @@ export default function RecognitionPage() {
                   {webcam.status !== "active" ? (
                     <p className="text-xs text-slate-500">
                       Enable your camera to run live recognition against{" "}
-                      <code>POST /api/recognition/predict</code>.
+                      <code>{currentMode.endpoint}</code>.
                     </p>
                   ) : !isRecognizing ? (
                     <p className="text-xs text-slate-500">
@@ -948,7 +983,7 @@ export default function RecognitionPage() {
                   ) : latestResult?.status === "low_confidence" ? (
                     <>
                       <p className="text-sm font-semibold text-amber-700">
-                        Low confidence — no letter confirmed
+                        Low confidence — no {currentMode.singular} confirmed
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
                         Model top candidate was{" "}
@@ -977,12 +1012,12 @@ export default function RecognitionPage() {
                   )}
                 </div>
 
-                {/* Simple letter buffer for real fingerspelling */}
+                {/* Simple buffer for captured signs */}
                 <div className="mt-3 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono text-slate-800 truncate">
                     {spelledText || (
                       <span className="font-sans text-slate-400">
-                        Spelled text buffer empty
+                        {currentMode.bufferPlaceholder}
                       </span>
                     )}
                   </div>
@@ -992,7 +1027,7 @@ export default function RecognitionPage() {
                     icon={Plus}
                     disabled={!smoothed.isStable || !smoothed.label}
                     onClick={handleAppendLetter}
-                    title="Append stabilized letter to spelled text"
+                    title={currentMode.appendTooltip}
                   >
                     Add
                   </Button>
@@ -1002,7 +1037,7 @@ export default function RecognitionPage() {
                     icon={Trash2}
                     disabled={!spelledText}
                     onClick={() => setSpelledText("")}
-                    aria-label="Clear spelled text"
+                    aria-label="Clear captured text"
                   />
                 </div>
               </div>
@@ -1266,7 +1301,7 @@ export default function RecognitionPage() {
                       Auto-speak results
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      Speak each new stabilized letter automatically
+                      {currentMode.autoSpeakHint}
                     </p>
                   </div>
                 </div>

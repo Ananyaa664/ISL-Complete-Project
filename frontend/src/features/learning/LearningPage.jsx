@@ -509,8 +509,10 @@ export default function LearningPage() {
         title={currentMeta.label}
         subtitle={
           currentMeta.supportsAutoRecognition
-            ? "Live webcam verification via the existing ISL alphabet recognition API"
-            : "Reference-based practice — automatic recognition is not available for this category yet"
+            ? "Live webcam verification via the ISL alphabet recognition API"
+            : activeCategory === "number"
+              ? "Self-paced chart practice with manual completion — live number recognition is available on the Recognition page"
+              : "Self-paced video practice with manual completion — automatic word recognition is not available yet"
         }
         icon={currentMeta.icon}
         action={
@@ -902,13 +904,14 @@ export default function LearningPage() {
                     />
                     <div>
                       <p className="text-sm font-semibold text-amber-900">
-                        Automatic recognition not available yet
+                        {activeCategory === "number"
+                          ? "Manual reference practice in Learning"
+                          : "Automatic word recognition not available yet"}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-amber-800/90">
-                        The current trained recognition model only supports ISL
-                        alphabets (A–Z). Frames are not sent to the alphabet
-                        model for {currentMeta.label.toLowerCase()} so feedback
-                        is never misleading.
+                        {activeCategory === "number"
+                          ? "Live number recognition (0–9) is supported on the Recognition page, while Learning’s Numbers tab uses self-paced reference practice with manual completion. Frames are not sent to the alphabet model here so feedback stays accurate."
+                          : "No trained common-word recognition model is loaded yet. Learning’s Common Words tab uses self-paced video reference practice with manual completion, and frames are not sent to the alphabet model."}
                       </p>
                     </div>
                   </div>

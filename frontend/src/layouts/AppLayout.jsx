@@ -59,7 +59,7 @@ export default function AppLayout() {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <Badge variant="violet" className="hidden sm:inline-flex">
-              UI Preview · Awaiting ML Backend
+              Local Demo Workspace
             </Badge>
             <Badge variant={apiBadgeVariant} dot>
               {apiBadgeText}

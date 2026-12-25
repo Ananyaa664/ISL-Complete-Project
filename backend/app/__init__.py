@@ -28,17 +28,20 @@ def _build_recognition_pipelines(app: Flask) -> dict[str, ISLRecognitionPipeline
         model_path=app.config["RECOGNITION_MODEL_PATH"],
         confidence_threshold=app.config["RECOGNITION_CONFIDENCE_THRESHOLD"],
         top_k=app.config["RECOGNITION_TOP_K"],
+        mode_label="alphabet",
     )
     number_predictor = ISLAlphabetPredictor(
         model_path=app.config["RECOGNITION_NUMBER_MODEL_PATH"],
         confidence_threshold=app.config["RECOGNITION_NUMBER_CONFIDENCE_THRESHOLD"],
         top_k=app.config["RECOGNITION_TOP_K"],
+        mode_label="number",
     )
     word_predictor = ISLAlphabetPredictor(
         model_path=app.config["RECOGNITION_WORD_MODEL_PATH"],
         confidence_threshold=app.config["RECOGNITION_WORD_CONFIDENCE_THRESHOLD"],
         top_k=app.config["RECOGNITION_TOP_K"],
         expected_feature_size=None,
+        mode_label="word",
     )
     common_kwargs = {
         "hand_detector": detector,

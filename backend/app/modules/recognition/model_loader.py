@@ -58,13 +58,11 @@ class ISLAlphabetPredictor:
         confidence_threshold: float = 0.70,
         top_k: int = 3,
         expected_feature_size: int | None = TOTAL_FEATURE_SIZE,
-        mode_label: str = "alphabet",
     ) -> None:
         self.model_path = Path(model_path)
         self.confidence_threshold = float(confidence_threshold)
         self.top_k = max(1, int(top_k))
         self.expected_feature_size = expected_feature_size
-        self.mode_label = (mode_label or "sign").strip().lower()
 
         self._model: Any = None
         self._labels: tuple[str, ...] = ()
@@ -92,7 +90,7 @@ class ISLAlphabetPredictor:
         if not self.model_path.exists():
             self._error_reason = "model_not_found"
             self._error_message = (
-                f"No trained ISL {self.mode_label} model found at '{self.model_path.name}'. "
+                f"No trained ISL alphabet model found at '{self.model_path.name}'. "
                 "Train and save a real model bundle before running recognition."
             )
             return False

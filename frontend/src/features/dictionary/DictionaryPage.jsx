@@ -322,7 +322,7 @@ export default function DictionaryPage() {
                 }
                 description={
                   category === "word"
-                    ? `Currently only the ${entriesState.counts?.alphabet || 26} alphabet signs (A–Z) and ${entriesState.counts?.number || 10} number signs (0–9) are available. Word entries have not been added yet.`
+                    ? `Currently only the ${entriesState.counts?.alphabet || 26} verified ISLRTC alphabet signs (A–Z) are available. Word entries have not been added yet.`
                     : "No dictionary signs matched your current search or filter criteria."
                 }
                 action={
@@ -415,9 +415,7 @@ export default function DictionaryPage() {
             }
             subtitle={
               selectedEntry
-                ? selectedEntry.category === "word"
-                  ? `CC BY-SA 4.0 reference video for '${selectedEntry.name}'`
-                  : `Official ISLRTC illustration for '${selectedEntry.name}'`
+                ? `Official ISLRTC illustration for '${selectedEntry.name}'`
                 : "Visual demonstration for the selected dictionary sign"
             }
             icon={mediaMode === "video" ? Film : ImageIcon}
@@ -471,9 +469,7 @@ export default function DictionaryPage() {
               src={activeMediaSrc}
               alt={
                 selectedEntry
-                  ? selectedEntry.category === "word"
-                    ? `ISL reference video for ${selectedEntry.title}`
-                    : `ISLRTC Indian Sign Language illustration for ${selectedEntry.title}`
+                  ? `ISLRTC Indian Sign Language illustration for ${selectedEntry.title}`
                   : "ISL sign demonstration"
               }
               emptyTitle={emptyMediaTitle}
@@ -531,7 +527,7 @@ export default function DictionaryPage() {
                   <>
                     <p className="mt-2 text-sm text-slate-500">—</p>
                     <p className="mt-1 text-xs text-slate-400">
-                      Alphabet, number, or word classification appears here.
+                      Alphabet or word classification appears here.
                     </p>
                   </>
                 )}

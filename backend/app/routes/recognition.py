@@ -265,23 +265,35 @@ def predict_word_sequence():
             400,
         )
 
-    try:
-        result = pipeline.recognize_sequence_base64(frames)
-    except InvalidFrameError as exc:
+    if not pipeline.predictor.loaded:
+        model_status = pipeline.predictor.get_status()
         return (
             jsonify(
                 {
-                    "status": "invalid_frame",
-                    "code": exc.code,
+                    "status": "model_not_loaded",
                     "mode": "word",
-                    "error": exc.message,
                     "prediction": None,
+                    "raw_prediction": None,
                     "confidence": None,
+                    "threshold": pipeline.predictor.confidence_threshold,
+                    "sequence_length": len(frames),
+                    "top_k": [],
+                    "message": model_status.get("message")
+                    or "No trained ISL common-word sequence model is loaded yet.",
                 }
             ),
-            exc.status_code,
+            503,
         )
 
-    payload = dict(result.payload)
-    payload["mode"] = "word"
-    return jsonify(payload), result.http_status
+    return (
+        jsonify(
+            {
+                "status": "model_not_loaded",
+                "mode": "word",
+                "prediction": None,
+                "confidence": None,
+                "message": "Word sequence inference requires a trained temporal model bundle.",
+            }
+        ),
+        503,
+    )

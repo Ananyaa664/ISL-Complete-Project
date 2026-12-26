@@ -1,4 +1,4 @@
-export type SupportedLanguage = 'en' | 'hi' | 'kn';
+﻿export type SupportedLanguage = 'en' | 'hi' | 'kn';
 
 export type DetectedScript = 'latin' | 'devanagari' | 'kannada' | 'numeric' | 'other';
 
@@ -70,6 +70,7 @@ export interface SignManifestEntry {
   gloss: string;
   display_name: string;
   media_path: string;
+  poster_path?: string | null;
   media_type: 'video' | 'gif' | 'image';
   language: 'ISL';
   source: string;
@@ -93,6 +94,7 @@ export interface SignRecord {
   assetStatus: Exclude<AssetAvailability, 'unsupported'>;
   articulation: SignArticulation;
   expectedMediaPath?: string;
+  posterUrl?: string | null;
   manifestSignId?: string;
   source?: string;
   sourceUrl?: string;
@@ -125,6 +127,7 @@ export interface SequenceItem {
   articulation: SignArticulation | null;
   isPhraseMatch: boolean;
   expectedMediaPath?: string;
+  posterUrl?: string | null;
   manifestSignId?: string;
   source?: string;
   sourceUrl?: string;
@@ -197,17 +200,17 @@ export const LANGUAGE_META: Record<
   hi: {
     code: 'hi',
     label: 'Hindi',
-    nativeLabel: 'हिन्दी',
+    nativeLabel: 'à¤¹à¤¿à¤¨à¥à¤¦à¥€',
     speechLocale: 'hi-IN',
-    placeholder: 'हिन्दी में वाक्य लिखें (उदाहरण: नमस्ते, मुझे मदद चाहिए)...',
+    placeholder: 'à¤¹à¤¿à¤¨à¥à¤¦à¥€ à¤®à¥‡à¤‚ à¤µà¤¾à¤•à¥à¤¯ à¤²à¤¿à¤–à¥‡à¤‚ (à¤‰à¤¦à¤¾à¤¹à¤°à¤£: à¤¨à¤®à¤¸à¥à¤¤à¥‡, à¤®à¥à¤à¥‡ à¤®à¤¦à¤¦ à¤šà¤¾à¤¹à¤¿à¤)...',
     scriptClass: 'font-indic-hi',
   },
   kn: {
     code: 'kn',
     label: 'Kannada',
-    nativeLabel: 'ಕನ್ನಡ',
+    nativeLabel: 'à²•à²¨à³à²¨à²¡',
     speechLocale: 'kn-IN',
-    placeholder: 'ಕನ್ನಡದಲ್ಲಿ ವಾಕ್ಯವನ್ನು ಟೈಪ್ ಮಾಡಿ (ಉದಾ: ನಮಸ್ಕಾರ, ನನಗೆ ಸಹಾಯ ಬೇಕು)...',
+    placeholder: 'à²•à²¨à³à²¨à²¡à²¦à²²à³à²²à²¿ à²µà²¾à²•à³à²¯à²µà²¨à³à²¨à³ à²Ÿà³ˆà²ªà³ à²®à²¾à²¡à²¿ (à²‰à²¦à²¾: à²¨à²®à²¸à³à²•à²¾à²°, à²¨à²¨à²—à³† à²¸à²¹à²¾à²¯ à²¬à³‡à²•à³)...',
     scriptClass: 'font-indic-kn',
   },
 };

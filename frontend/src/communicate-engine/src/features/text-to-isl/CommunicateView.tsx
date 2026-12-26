@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, RotateCcw } from 'lucide-react';
 import { EXAMPLE_SENTENCES } from '../../data/exampleSentences';
 import { SpeechPanel } from '../speech/components/SpeechPanel';
@@ -68,15 +68,21 @@ export function CommunicateView() {
       setValidationError(null);
       setIsTranslating(true);
 
-      const { result: nextResult, backendUnavailable } = await translateTextViaApi(
-        trimmed,
-        lang,
-      );
+      const {
+        result: nextResult,
+        backendUnavailable,
+        validationError: apiValidationError,
+      } = await translateTextViaApi(trimmed, lang);
 
       setBackendOffline(backendUnavailable);
       setResult(nextResult);
       setActiveIndex(0);
       setIsTranslating(false);
+
+      if (apiValidationError) {
+        setValidationError(apiValidationError);
+        return;
+      }
 
       if (nextResult.sequence.length === 0) {
         setValidationError('No translatable words found. Try adding letters or words.');
@@ -261,7 +267,7 @@ export function CommunicateView() {
             <span className="font-medium text-[#0D7A5F]">
               {result.coverage.mediaBackedCount} visual{result.coverage.mediaBackedCount === 1 ? '' : 's'} ready
             </span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span className="mx-1.5" aria-hidden="true">Â·</span>
             <span
               className={
                 result.coverage.mediaMissingCount > 0 ? 'font-medium text-[#B45309]' : 'text-[#6B7280]'
@@ -333,7 +339,7 @@ export function CommunicateView() {
               <option value="">Choose a sample sentence...</option>
               {languageExamples.map((ex) => (
                 <option key={ex.id} value={ex.id}>
-                  {ex.label} — {ex.text}
+                  {ex.label} â€” {ex.text}
                 </option>
               ))}
             </select>

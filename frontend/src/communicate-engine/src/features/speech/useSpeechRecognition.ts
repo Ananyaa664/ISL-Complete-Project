@@ -63,8 +63,13 @@ function mapSpeechError(errorCode: string, locale: string, languageLabel: string
       return `No ${languageLabel} speech was detected. Speak clearly near your microphone and try again.`;
     case 'language-not-supported':
       return `${languageLabel} (${locale}) speech recognition is not supported by this browser's speech engine. Try Chrome/Edge or enter ${languageLabel} text directly.`;
-    case 'network':
-      return `Speech recognition for ${languageLabel} (${locale}) requires an active internet connection in this browser. Check your network or type text instead.`;
+    case 'network': {
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (isOffline) {
+        return `You appear to be offline. Speech recognition for ${languageLabel} (${locale}) requires an internet connection — reconnect or type your sentence directly.`;
+      }
+      return `The browser's ${languageLabel} (${locale}) speech service could not be reached (this can happen in restricted networks, firewalls, or embedded frames). You can keep typing your sentence manually.`;
+    }
     case 'aborted':
       return 'Listening was stopped before speech finished.';
     default:
@@ -148,6 +153,12 @@ export function useSpeechRecognition(language: SupportedLanguage) {
       setError(
         `Speech recognition (${locale}) is not supported in this browser. Try Chrome or Edge on desktop/Android, or enter ${langMeta.label} text manually above.`,
       );
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setStatus('error');
+      setError(mapSpeechError('network', locale, langMeta.label));
       return;
     }
 
